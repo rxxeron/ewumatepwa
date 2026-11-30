@@ -45974,8 +45974,8 @@ if(r!=null)r._overrideSDKInfo("posthog-flutter","6.0.0")}catch(q){s=A.T(q)
 A.h(s)}},
 bQG(a){var s=t.N
 s=A.y(s,s)
-s.l(0,"$app_version","1.2.3")
-s.l(0,"$app_build","57")
+s.l(0,"$app_version","1.2.5")
+s.l(0,"$app_build","59")
 s.az(0,new A.bQI(a))},
 c1C(a){return t.f.b(a)&&J.i(J.r(a,"automaticPropertiesApplied"),!0)},
 c22(a){var s
