@@ -36,6 +36,7 @@ import '../../features/advising/presentation/degree_progress_screen.dart';
 import '../../features/semester_progress/semester_summary_screen.dart';
 import '../../features/course_browser/presentation/course_browser_screen.dart';
 import '../../features/advising/presentation/advising_screen.dart';
+import '../../features/advising/presentation/advising_sniper_screen.dart';
 import '../../features/schedule/presentation/schedule_screen.dart';
 import '../../features/results/presentation/grade_entry_screen.dart';
 import '../../features/profile/presentation/feedback_screen.dart';
@@ -186,6 +187,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(name: 'SemesterSummary', path: '/semester-summary', builder: (context, state) => const SemesterSummaryScreen()),
       GoRoute(name: 'CourseBrowser', path: '/courses', builder: (context, state) => const CourseBrowserScreen()),
       GoRoute(name: 'Advising', path: '/advising', builder: (context, state) => const AdvisingScreen()),
+      GoRoute(name: 'AdvisingSniper', path: '/advising-sniper', builder: (context, state) => const AdvisingSniperScreen()),
       GoRoute(path: '/next-semester', redirect: (context, state) => '/courses'),
       GoRoute(name: 'GradeEntry', path: '/results/grade-entry', builder: (context, state) => const GradeEntryScreen()),
       GoRoute(name: 'PortalSync', path: '/portal-sync', builder: (context, state) => const PortalSyncScreen()),

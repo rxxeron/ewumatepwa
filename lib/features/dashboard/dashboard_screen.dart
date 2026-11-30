@@ -24,6 +24,7 @@ import 'controllers/dashboard_controller.dart';
 import 'dashboard_logic.dart';
 import 'pwa_install_banner.dart';
 import 'widgets/pre_course_assessment_dialog.dart';
+import 'widgets/faculty_advising_notice_dialog.dart';
 import 'widgets/dashboard_banner_tray.dart';
 import 'widgets/dashboard_exam_timeline.dart';
 import 'widgets/dashboard_header.dart';
@@ -119,7 +120,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   }
 
   void _showDashboardTutorial() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await FacultyAdvisingNoticeDialog.showIfEligible(context);
+      if (!mounted) return;
       OnboardingOverlay.show(
         context: context,
         featureKey: OnboardingSteps.dashboardKey,

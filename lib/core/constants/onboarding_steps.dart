@@ -284,29 +284,22 @@ class OnboardingSteps {
     ),
   ];
 
-  // Pre-Advising
-  static const String advisingKey = 'screen_advising';
+  // Advising & Faculty List
+  static const String advisingKey = 'screen_advising_v2';
   static const List<OnboardingStep> advising = [
     OnboardingStep(
-      title: 'Pre-Advising Planner',
+      title: 'Faculty List & Advising',
       description:
-          'Plan your next semester before registration opens. Pick courses, '
-          'generate section combinations, and save drafts.',
-      icon: Icons.event_note_rounded,
+          'Check live faculty names, sections, timings, and seat counts. '
+          'Tap the rocket icon at the top right to open Advising Sniper.',
+      icon: Icons.school_rounded,
     ),
     OnboardingStep(
-      title: 'Pick Courses',
+      title: 'Pick Courses & Combos',
       description:
-          'Select the courses you want to take. The system will find '
-          'non-conflicting section combinations for you.',
+          'Select your courses and rank as many faculty preferences as you want. '
+          'Clash-free combinations are generated automatically.',
       icon: Icons.playlist_add_check_rounded,
-    ),
-    OnboardingStep(
-      title: 'Security Notice',
-      description:
-          'Screenshots and screen recording are blocked on the advising '
-          'screen to protect your course selections. My Drafts tab allows screenshots.',
-      icon: Icons.shield_rounded,
     ),
   ];
 

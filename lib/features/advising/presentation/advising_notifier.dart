@@ -95,12 +95,14 @@ class AdvisingNotifier extends _$AdvisingNotifier {
         courses: state.selectedCourses.keys.toList(),
         filters: {'selected_faculties': state.selectedCourses},
       );
+      if (!ref.mounted) return;
 
       state = state.copyWith(
         isGenerating: false,
         generationId: genId,
       );
     } catch (e) {
+      if (!ref.mounted) return;
       state = state.copyWith(
         isGenerating: false,
         error: AuthErrorUtils.getFriendlyMessage(e),
@@ -121,6 +123,7 @@ class AdvisingNotifier extends _$AdvisingNotifier {
         semesterCode: semesterCode,
         combinationData: combination,
       );
+      if (!ref.mounted) return;
       TelemetryService.trackEvent(
         'advising_plan_saved',
         properties: {'semester': semesterCode},
@@ -130,6 +133,7 @@ class AdvisingNotifier extends _$AdvisingNotifier {
       // ref.invalidate(savedSchedulesProvider); 
     } catch (e, st) {
       TelemetryService.recordError(e, st, context: 'advising_save_schedule');
+      if (!ref.mounted) return;
       state = state.copyWith(error: AuthErrorUtils.getFriendlyMessage(e));
     }
   }

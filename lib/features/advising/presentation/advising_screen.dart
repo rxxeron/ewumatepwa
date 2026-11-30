@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../core/models/active_semester.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/ewu_theme_extension.dart';
 import '../../../core/widgets/glass_kit.dart';
 import 'user_academic_providers.dart';
 import 'advising_notifier.dart';
@@ -56,6 +58,7 @@ class _AdvisingScreenState extends ConsumerState<AdvisingScreen>
   }
 
   void _updateProtectionForTab(int index) {
+    if (!mounted) return;
     final hasActiveGen = ref.read(advisingNotifierProvider).generationId != null;
     if (hasActiveGen) {
       ScreenProtectionService.enableProtection();
@@ -108,6 +111,11 @@ class _AdvisingScreenState extends ConsumerState<AdvisingScreen>
           ),
         ),
         actions: [
+          IconButton(
+            tooltip: 'Live Advising Sniper',
+            icon: Icon(Icons.rocket_launch_rounded, color: context.ewuColors.primaryCyan),
+            onPressed: () => context.push('/advising-sniper'),
+          ),
           Padding(
             padding: const EdgeInsets.only(right: 16.0),
             child: Center(

@@ -108,6 +108,13 @@ class AppDatabase extends _$AppDatabase {
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
+        onCreate: (m) async {
+          try {
+            await m.createAll();
+          } catch (e) {
+            if (!e.toString().contains('already exists')) rethrow;
+          }
+        },
         beforeOpen: (details) async {
           await customStatement('PRAGMA journal_mode = WAL');
           await customStatement('PRAGMA foreign_keys = ON');

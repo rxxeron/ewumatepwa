@@ -28,6 +28,14 @@ class ServicesScreen extends ConsumerWidget {
 
     final services = [
       _ServiceItem(
+        title: 'Advising Sniper & Combos',
+        subtitle: 'Faculty offerings, combos & auto-sniper',
+        icon: Icons.rocket_launch_rounded,
+        accentColor: colors.primaryCyan,
+        route: '/advising-sniper',
+        badge: 'NEW',
+      ),
+      _ServiceItem(
         title: 'Cover Page Generator',
         subtitle: 'Create assignment PDFs',
         icon: Icons.picture_as_pdf_rounded,
