@@ -115,21 +115,79 @@
       return outcome === 'accepted';
     };
 
-    // Listen to updates from Service Worker
-    navigator.serviceWorker.getRegistration().then((reg) => {
-      if (!reg) return;
-      reg.addEventListener('updatefound', () => {
-        const newWorker = reg.installing;
-        if (newWorker == null) return;
-        newWorker.addEventListener('statechange', () => {
-          if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-            if (window.onServiceWorkerUpdateCallback) {
-              window.onServiceWorkerUpdateCallback();
+    // Reliable Service Worker update bridge (checks waiting SW, attaches after load, triggers skipWaiting)
+    window._swUpdatePending = false;
+    window._waitingWorker = null;
+
+    window.applyServiceWorkerUpdate = function() {
+      var reloading = false;
+      var doReload = function() {
+        if (reloading) return;
+        reloading = true;
+        window.location.reload();
+      };
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.addEventListener('controllerchange', doReload);
+        if (window._waitingWorker) {
+          try {
+            window._waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+            window._waitingWorker.postMessage('skipWaiting');
+          } catch (e) {}
+        }
+      }
+      setTimeout(doReload, 600);
+    };
+
+    (function setupSwUpdater() {
+      if (!('serviceWorker' in navigator)) return;
+
+      var notifyUpdate = function(worker) {
+        if (!worker || !navigator.serviceWorker.controller) return;
+        window._waitingWorker = worker;
+        window._swUpdatePending = true;
+        if (typeof window.onServiceWorkerUpdateCallback === 'function') {
+          window.onServiceWorkerUpdateCallback();
+        }
+      };
+
+      var watchRegistration = function(reg) {
+        if (!reg || reg._ewumateWatched) return;
+        reg._ewumateWatched = true;
+
+        if (reg.waiting) {
+          notifyUpdate(reg.waiting);
+        }
+
+        reg.addEventListener('updatefound', function() {
+          var newWorker = reg.installing;
+          if (!newWorker) return;
+          newWorker.addEventListener('statechange', function() {
+            if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+              notifyUpdate(newWorker);
             }
-          }
+          });
         });
+      };
+
+      var checkUpdates = function() {
+        navigator.serviceWorker.getRegistrations().then(function(regs) {
+          regs.forEach(function(reg) {
+            if (reg.scope && reg.scope.indexOf('firebase-cloud-messaging-push-scope') !== -1) return;
+            watchRegistration(reg);
+            reg.update().catch(function() {});
+          });
+        }).catch(function() {});
+      };
+
+      window.addEventListener('load', function() {
+        setTimeout(checkUpdates, 2000);
+        setInterval(checkUpdates, 15 * 60 * 1000);
       });
-    });
+
+      document.addEventListener('visibilitychange', function() {
+        if (!document.hidden) checkUpdates();
+      });
+    })();
 
     // Register Firebase Messaging Service Worker for push notifications
     if ('serviceWorker' in navigator) {

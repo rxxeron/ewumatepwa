@@ -5,33 +5,46 @@ import '../router/app_router.dart';
 
 part 'update_service.g.dart';
 
-@JS('window.location.reload')
-external void _reloadPage();
+@JS('window.applyServiceWorkerUpdate')
+external void _applyServiceWorkerUpdate();
+
+@JS('window._swUpdatePending')
+external JSBoolean? get _swUpdatePending;
 
 @JS('window.onServiceWorkerUpdateCallback')
 external set _onServiceWorkerUpdateCallback(JSFunction? callback);
 
 @Riverpod(keepAlive: true)
 void updateListener(Ref ref) {
-  _onServiceWorkerUpdateCallback = (() {
+  void showUpdateSnackBar() {
     final context = rootNavigatorKey.currentContext;
     if (context == null) return;
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: const Text(
-          'A premium update for EWUMate is ready!',
-          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: const Text(
+            'A new update for EWUMate is ready!',
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+          ),
+          action: SnackBarAction(
+            label: 'RELOAD',
+            textColor: const Color(0xFFD4AF37),
+            onPressed: () => _applyServiceWorkerUpdate(),
+          ),
+          duration: const Duration(days: 1),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: const Color(0xFF1E293B),
         ),
-        action: SnackBarAction(
-          label: 'RELOAD',
-          textColor: const Color(0xFFD4AF37),
-          onPressed: () => _reloadPage(),
-        ),
-        duration: const Duration(days: 1), // Keeps prompt open
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: const Color(0xFF1E293B),
-      ),
-    );
-  }).toJS;
+      );
+  }
+
+  _onServiceWorkerUpdateCallback = showUpdateSnackBar.toJS;
+
+  try {
+    if (_swUpdatePending?.toDart == true) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => showUpdateSnackBar());
+    }
+  } catch (_) {}
 }
