@@ -3,14 +3,19 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../../../core/providers/feature_flag_provider.dart';
 
 import '../../../core/theme/ewu_theme_extension.dart';
 import '../../../core/theme/ewu_tokens.dart';
 import '../../../core/widgets/ewumate_app_bar.dart';
 import '../../../core/widgets/glass_kit.dart';
 import '../../../core/widgets/primitives/ewu_badge.dart';
+import '../../../core/widgets/screenshot_guard.dart';
 import '../../../core/services/advising_sniper_service.dart';
 import '../../../core/services/telemetry_service.dart';
 import '../../auth/auth_providers.dart';
@@ -583,7 +588,48 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
         ? const <Map<String, dynamic>>[]
         : buildRankedCombinations(_coursePreferences);
 
-    return FullGradientScaffold(
+    final locks = ref.watch(screenLocksProvider).asData?.value;
+    final authUser = Supabase.instance.client.auth.currentUser;
+    final userIds = <String?>[
+      authUser?.id,
+      authUser?.email,
+      ref.watch(profileProvider).asData?.value?.studentId,
+      _studentIdController.text.trim(),
+    ];
+    final facultyLockMsg = locks?.lockedMessageFor('/advising-sniper/faculty', userIdentifiers: userIds);
+    final automationLockMsg = locks?.lockedMessageFor('/advising-sniper/automation', userIdentifiers: userIds);
+
+    void redirectLockedTab(String msg) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(msg),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 5),
+          ),
+        );
+      context.go('/dashboard');
+    }
+
+    if (facultyLockMsg != null && automationLockMsg != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => redirectLockedTab(facultyLockMsg));
+    } else if (_tabs.index == 0 && facultyLockMsg != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _tabs.animateTo(1);
+      });
+    } else if (_tabs.index == 1 && automationLockMsg != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => redirectLockedTab(automationLockMsg));
+    }
+
+    final sid = _studentIdController.text.trim();
+    final watermark = sid.isNotEmpty ? 'EWUMate • $sid' : 'EWUMate Protected';
+
+    return ScreenshotGuard(
+      enabled: _isConnected,
+      watermarkText: watermark,
+      child: FullGradientScaffold(
       appBar: EWUmateAppBar(
         title: 'Advising & Faculty Prefs',
         showBack: true,
@@ -622,6 +668,13 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
                   ),
                   child: TabBar(
                     controller: _tabs,
+                    onTap: (index) {
+                      if (index == 0 && facultyLockMsg != null) {
+                        redirectLockedTab(facultyLockMsg);
+                      } else if (index == 1 && automationLockMsg != null) {
+                        redirectLockedTab(automationLockMsg);
+                      }
+                    },
                     indicator: BoxDecoration(
                       color: colors.accent,
                       borderRadius: BorderRadius.circular(EwuRadius.chip),
@@ -631,9 +684,15 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
                     unselectedLabelColor: colors.textSecondary,
                     labelStyle: GoogleFonts.sora(fontWeight: FontWeight.bold, fontSize: 13),
                     dividerColor: Colors.transparent,
-                    tabs: const [
-                      Tab(text: 'Faculty List', icon: Icon(Icons.school_rounded, size: 18)),
-                      Tab(text: 'Automation', icon: Icon(Icons.rocket_launch_rounded, size: 18)),
+                    tabs: [
+                      Tab(
+                        text: 'Faculty List',
+                        icon: Icon(facultyLockMsg != null ? Icons.lock_rounded : Icons.school_rounded, size: 18),
+                      ),
+                      Tab(
+                        text: 'Automation',
+                        icon: Icon(automationLockMsg != null ? Icons.lock_rounded : Icons.rocket_launch_rounded, size: 18),
+                      ),
                     ],
                   ),
                 ),
@@ -695,6 +754,7 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
                 ),
               ],
             ),
+      ),
     );
   }
 

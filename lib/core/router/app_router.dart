@@ -2,8 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:posthog_flutter/posthog_flutter.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../../features/auth/auth_providers.dart';
 
 import '../data/data_providers.dart';
+import '../providers/feature_flag_provider.dart';
 
 import '../../features/auth/check_auth_screen.dart';
 import '../../features/auth/login_screen.dart';
@@ -63,7 +67,12 @@ class _AuthRefreshListenable extends ChangeNotifier {
 final appRouterProvider = Provider<GoRouter>((ref) {
   final refreshListenable = _AuthRefreshListenable();
   ref.listen<String?>(currentUserIdProvider, (_, __) => refreshListenable.notify());
+  ref.listen<AsyncValue<ScreenLocksConfig>>(screenLocksProvider, (_, __) => refreshListenable.notify());
+  ref.listen(profileProvider, (_, __) => refreshListenable.notify());
+  ref.read(screenLocksProvider);
   ref.onDispose(refreshListenable.dispose);
+
+  String? lastLockNotice;
 
   final router = GoRouter(
     navigatorKey: rootNavigatorKey,
@@ -93,6 +102,38 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       final uid = ref.read(currentUserIdProvider);
       if (uid == null && !_publicAuthRoutes.contains(state.matchedLocation)) {
         return '/login';
+      }
+
+      if (uid != null && !_publicAuthRoutes.contains(state.matchedLocation)) {
+        final locks = ref.read(screenLocksProvider).asData?.value;
+        final userEmail = Supabase.instance.client.auth.currentUser?.email;
+        final studentId = ref.read(profileProvider).asData?.value?.studentId;
+        final lockMsg = locks?.lockedMessageFor(
+          state.matchedLocation,
+          userIdentifiers: [uid, userEmail, studentId],
+        );
+        if (lockMsg != null) {
+          final noticeKey = '${state.matchedLocation}:$lockMsg';
+          if (lastLockNotice != noticeKey) {
+            lastLockNotice = noticeKey;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              final ctx = rootNavigatorKey.currentContext;
+              if (ctx != null && ctx.mounted) {
+                ScaffoldMessenger.of(ctx)
+                  ..hideCurrentSnackBar()
+                  ..showSnackBar(
+                    SnackBar(
+                      content: Text(lockMsg),
+                      behavior: SnackBarBehavior.floating,
+                      duration: const Duration(seconds: 5),
+                    ),
+                  );
+              }
+            });
+          }
+          return '/dashboard';
+        }
+        lastLockNotice = null;
       }
 
       return null;
