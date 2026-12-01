@@ -17,14 +17,11 @@ import '../../core/widgets/animations/skeleton_loader.dart';
 import '../../core/widgets/ewumate_app_bar.dart';
 import '../../core/widgets/onboarding_overlay.dart';
 import '../../core/constants/onboarding_steps.dart';
-import '../faculty_directory/presentation/widgets/faculty_reviews_spotlight_dialog.dart';
 import '../auth/auth_providers.dart';
 import '../tasks/presentation/widgets/add_task_bottom_sheet.dart';
 import 'controllers/dashboard_controller.dart';
 import 'dashboard_logic.dart';
 import 'pwa_install_banner.dart';
-import 'widgets/pre_course_assessment_dialog.dart';
-import 'widgets/faculty_advising_notice_dialog.dart';
 import 'widgets/dashboard_banner_tray.dart';
 import 'widgets/dashboard_exam_timeline.dart';
 import 'widgets/dashboard_header.dart';
@@ -61,13 +58,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       _checkAndShowPendingNotifications();
     });
     _showDashboardTutorial();
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        PreCourseAssessmentDialog.checkAndShow(context);
-        FacultyReviewsSpotlightDialog.checkAndShow(context);
-      }
-    });
 
     // Local recompute only ("next class" moves with time); no network involved.
     _refreshTimer = Timer.periodic(const Duration(minutes: 5), (_) {
@@ -121,7 +111,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 
   void _showDashboardTutorial() {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await FacultyAdvisingNoticeDialog.showIfEligible(context);
       if (!mounted) return;
       OnboardingOverlay.show(
         context: context,
