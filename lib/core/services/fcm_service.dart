@@ -151,11 +151,13 @@ class FCMService {
       }
     } catch (_) {}
 
-    await _messaging.setForegroundNotificationPresentationOptions(
-      alert: true,
-      badge: true,
-      sound: true,
-    );
+    if (!kIsWeb) {
+      await _messaging.setForegroundNotificationPresentationOptions(
+        alert: true,
+        badge: true,
+        sound: true,
+      );
+    }
 
     // Request permission (silently / provisionally if on web, or normal prompt)
     try {
@@ -290,11 +292,20 @@ class FCMService {
     try {
       final user = _supabase.auth.currentUser;
       if (user != null) {
-        await _supabase.from('fcm_tokens').upsert({
-          'user_id': user.id,
-          'token': token,
-          'updated_at': DateTime.now().toIso8601String(),
-        }, onConflict: 'token');
+        final platform = kIsWeb ? 'web' : 'mobile';
+        try {
+          await _supabase.rpc('register_fcm_token', params: {
+            'p_token': token,
+            'p_platform': platform,
+          });
+        } catch (_) {
+          await _supabase.from('fcm_tokens').upsert({
+            'user_id': user.id,
+            'token': token,
+            'platform': platform,
+            'updated_at': DateTime.now().toIso8601String(),
+          }, onConflict: 'token');
+        }
         debugPrint("[FCM] Token saved successfully for user ${user.id}");
         return true;
       } else {

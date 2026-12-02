@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../../../../core/theme/ewu_theme_extension.dart';
 import '../../../../../core/theme/ewu_tokens.dart';
 import '../../../../../core/widgets/primitives/ewu_badge.dart';
+import 'sniper_combinations.dart';
 
 class SniperFacultyTab extends StatelessWidget {
   const SniperFacultyTab({
@@ -16,6 +17,7 @@ class SniperFacultyTab extends StatelessWidget {
     required this.onSearchChanged,
     required this.onSelectedOnlyChanged,
     required this.onToggleSection,
+    required this.onReorderCourses,
     required this.onViewCombos,
     required this.onSaveAndAutomate,
   });
@@ -29,6 +31,7 @@ class SniperFacultyTab extends StatelessWidget {
   final ValueChanged<String> onSearchChanged;
   final ValueChanged<bool> onSelectedOnlyChanged;
   final void Function(String courseCode, Map<String, dynamic> section) onToggleSection;
+  final ValueChanged<List<String>> onReorderCourses;
   final VoidCallback onViewCombos;
   final VoidCallback onSaveAndAutomate;
 
@@ -55,6 +58,8 @@ class SniperFacultyTab extends StatelessWidget {
       if (code.contains(q) || title.contains(q)) return true;
       return _extractSections(c).any((s) => (s['faculty'] ?? '').toString().toUpperCase().contains(q));
     }).toList();
+
+    final primaryOrder = primaryCourseOrder(coursePreferences);
 
     return Column(
       children: [
@@ -91,6 +96,8 @@ class SniperFacultyTab extends StatelessWidget {
             ],
           ),
         ),
+        if (primaryOrder.length > 1)
+          _buildPriorityBar(context, colors, primaryOrder),
         Expanded(
           child: filtered.isEmpty
               ? Center(
@@ -104,7 +111,7 @@ class SniperFacultyTab extends StatelessWidget {
               : ListView.builder(
                   padding: const EdgeInsets.fromLTRB(EwuSpace.md, 4, EwuSpace.md, 16),
                   itemCount: filtered.length,
-                  itemBuilder: (_, idx) => _buildCourseCard(context, colors, filtered[idx]),
+                  itemBuilder: (_, idx) => _buildCourseCard(context, colors, filtered[idx], primaryOrder),
                 ),
         ),
         if (coursePreferences.isNotEmpty)
@@ -156,8 +163,189 @@ class SniperFacultyTab extends StatelessWidget {
     );
   }
 
-  Widget _buildCourseCard(BuildContext context, EwuColors colors, Map<String, dynamic> course) {
+  Widget _buildPriorityBar(BuildContext context, EwuColors colors, List<String> primaryOrder) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(EwuSpace.md, 0, EwuSpace.md, 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: colors.surfaceRaised.withValues(alpha: 0.65),
+        borderRadius: BorderRadius.circular(EwuRadius.chip),
+        border: Border.all(color: colors.borderSubtle.withValues(alpha: 0.6)),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.low_priority_rounded, size: 16, color: colors.accent),
+          const SizedBox(width: 6),
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: List.generate(primaryOrder.length, (i) {
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: (i == 0 ? colors.accent : colors.surface).withValues(alpha: i == 0 ? 0.2 : 0.85),
+                        borderRadius: BorderRadius.circular(EwuRadius.pill),
+                        border: Border.all(color: i == 0 ? colors.accent : colors.borderSubtle),
+                      ),
+                      child: Text(
+                        '${i + 1}. ${primaryOrder[i]}',
+                        style: EwuText.caption(i == 0 ? colors.accent : colors.textSecondary),
+                      ),
+                    ),
+                  );
+                }),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          InkWell(
+            onTap: () => _showPriorityReorderSheet(context, primaryOrder),
+            borderRadius: BorderRadius.circular(EwuRadius.pill),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              child: Text(
+                'Reorder',
+                style: EwuText.caption(colors.accent).copyWith(fontWeight: FontWeight.bold),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showPriorityReorderSheet(BuildContext context, List<String> initialOrder) {
+    final working = List<String>.from(initialOrder);
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final colors = ctx.ewuColors;
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            return Container(
+              constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.7),
+              decoration: BoxDecoration(
+                color: colors.surface,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+                border: Border.all(color: colors.borderSubtle),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 16, 14, 10),
+                    child: Row(
+                      children: [
+                        Icon(Icons.drag_indicator_rounded, color: colors.accent, size: 20),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Course Firing Priority',
+                                style: GoogleFonts.sora(
+                                  color: colors.textPrimary,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 16,
+                                ),
+                              ),
+                              Text(
+                                'Top course fires first & probes the portal gate',
+                                style: EwuText.caption(colors.textMuted),
+                              ),
+                            ],
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () {
+                            onReorderCourses(working);
+                            Navigator.pop(ctx);
+                          },
+                          child: Text('Done', style: TextStyle(color: colors.accent, fontWeight: FontWeight.bold)),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  Flexible(
+                    child: ReorderableListView.builder(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      itemCount: working.length,
+                      onReorderItem: (oldIndex, newIndex) {
+                        setSheetState(() {
+                          final item = working.removeAt(oldIndex);
+                          working.insert(newIndex, item);
+                        });
+                        onReorderCourses(working);
+                      },
+                      itemBuilder: (_, idx) {
+                        final code = working[idx];
+                        final firstSec = (coursePreferences[code] ?? const []).firstOrNull;
+                        final subtitle = firstSec != null
+                            ? '1st choice: Sec ${firstSec['section']} (${firstSec['faculty']})'
+                            : '';
+                        return Container(
+                          key: ValueKey(code),
+                          margin: const EdgeInsets.only(bottom: 8),
+                          decoration: BoxDecoration(
+                            color: colors.surfaceRaised,
+                            borderRadius: BorderRadius.circular(EwuRadius.chip),
+                            border: Border.all(
+                              color: idx == 0 ? colors.accent.withValues(alpha: 0.7) : colors.borderSubtle,
+                            ),
+                          ),
+                          child: ListTile(
+                            dense: true,
+                            leading: CircleAvatar(
+                              radius: 14,
+                              backgroundColor: (idx == 0 ? colors.accent : colors.surface).withValues(alpha: 0.25),
+                              child: Text(
+                                '${idx + 1}',
+                                style: EwuText.caption(idx == 0 ? colors.accent : colors.textPrimary)
+                                    .copyWith(fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                            title: Text(
+                              code,
+                              style: GoogleFonts.sora(
+                                color: idx == 0 ? colors.accent : colors.textPrimary,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 14,
+                              ),
+                            ),
+                            subtitle: subtitle.isNotEmpty
+                                ? Text(subtitle, style: EwuText.caption(colors.textSecondary))
+                                : null,
+                            trailing: Icon(Icons.drag_handle_rounded, color: colors.textMuted),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildCourseCard(
+    BuildContext context,
+    EwuColors colors,
+    Map<String, dynamic> course,
+    List<String> primaryOrder,
+  ) {
     final code = (course['course_code'] ?? '').toString().trim().toUpperCase();
+    final priorityIdx = primaryOrder.indexOf(code);
     final credits = course['credits']?.toString() ?? '3.0';
     final sections = _extractSections(course);
     final prefs = coursePreferences[code] ?? [];
@@ -194,6 +382,13 @@ class SniperFacultyTab extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               EwuBadge(label: '$credits Cr', variant: EwuBadgeVariant.subtle),
+              if (priorityIdx != -1) ...[
+                const SizedBox(width: 6),
+                EwuBadge(
+                  label: 'P${priorityIdx + 1}',
+                  color: priorityIdx == 0 ? colors.accent : colors.textSecondary,
+                ),
+              ],
               if (isLabSynced) ...[
                 const SizedBox(width: 6),
                 EwuBadge(label: 'Lab Synced', icon: Icons.link_rounded, color: colors.accentSecondary),

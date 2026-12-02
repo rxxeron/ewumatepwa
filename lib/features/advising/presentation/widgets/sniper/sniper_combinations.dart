@@ -75,21 +75,27 @@ bool hasScheduleClash(List<Map<String, dynamic>> items) {
   return false;
 }
 
-/// Generates clash-free combinations ranked by preference order across all selected courses.
+/// Returns primary (non-paired-lab) course codes in the user's priority order.
+List<String> primaryCourseOrder(Map<String, List<Map<String, dynamic>>> coursePreferences) {
+  final primaryKeys = <String>[];
+  for (final k in coursePreferences.keys) {
+    if (k.endsWith(' LAB') && coursePreferences.containsKey(k.replaceAll(' LAB', '').trim())) {
+      continue;
+    }
+    primaryKeys.add(k);
+  }
+  return primaryKeys;
+}
+
+/// Generates clash-free combinations ranked by preference order across all selected courses,
+/// preserving the user's course priority order.
 List<Map<String, dynamic>> buildRankedCombinations(
   Map<String, List<Map<String, dynamic>>> coursePreferences, {
   int maxCombos = 40,
 }) {
   if (coursePreferences.isEmpty) return [];
 
-  final keys = coursePreferences.keys.toList()..sort();
-  final primaryKeys = <String>[];
-  for (final k in keys) {
-    if (k.endsWith(' LAB') && coursePreferences.containsKey(k.replaceAll(' LAB', '').trim())) {
-      continue;
-    }
-    primaryKeys.add(k);
-  }
+  final primaryKeys = primaryCourseOrder(coursePreferences);
 
   final valid = <({int score, List<Map<String, dynamic>> courses, bool hasClash})>[];
   final fallback = <({int score, List<Map<String, dynamic>> courses, bool hasClash})>[];

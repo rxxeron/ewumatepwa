@@ -235,6 +235,13 @@ class ProfileRepository {
     try {
       final packageInfo = await PackageInfo.fromPlatform();
       final localProfile = await _db.getRow('profiles', userId);
+      final currentVersion = packageInfo.version;
+      if (localProfile == null || localProfile['app_version'] != currentVersion) {
+        await _supabase.from('profiles').update({
+          'app_version': currentVersion,
+          'last_active_at': DateTime.now().toUtc().toIso8601String(),
+        }).eq('id', userId);
+      }
       await TelemetryService.identifyUser(
         userId,
         email: _supabase.auth.currentUser?.email,

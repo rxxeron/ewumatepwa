@@ -57,30 +57,33 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
   DateTime _advisingStartTime = DateTime.now().add(const Duration(minutes: 45));
   String _countdownString = '--:--:--';
   Timer? _countdownTimer;
-  Timer? _pollingTimer;
 
   String? _activeJobId;
   String _jobState = 'IDLE';
   bool _autoAdvisingOptIn = false;
   List<String> _consoleLogs = [];
   Map<String, dynamic> _enrolledResults = {};
-  Map<String, dynamic> _courseResults = {};
+  final Map<String, dynamic> _courseResults = {};
   bool _isSavedOffline = false;
   bool _isSavedToCloud = false;
+
+  void _onTabChanged() {
+    if (mounted) setState(() {});
+  }
 
   @override
   void initState() {
     super.initState();
-    _tabs;
+    _tabs.addListener(_onTabChanged);
     _startCountdown();
     _loadInitialData();
   }
 
   @override
   void dispose() {
+    _tabController?.removeListener(_onTabChanged);
     _tabController?.dispose();
     _countdownTimer?.cancel();
-    _pollingTimer?.cancel();
     _studentIdController.dispose();
     _passwordController.dispose();
     super.dispose();
@@ -155,10 +158,6 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
           _isConnected = _catalogCourses.isNotEmpty || _studentIdController.text.isNotEmpty;
           _isSavedOffline = true;
         });
-
-        if (_activeJobId != null && _activeJobId!.isNotEmpty) {
-          _startJobPolling(_activeJobId!);
-        }
         return;
       }
 
@@ -198,7 +197,7 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
               (job['course_preferences'] as Map).isNotEmpty &&
               _coursePreferences.isEmpty) {
             final rawPrefs = Map<String, dynamic>.from(job['course_preferences'] as Map);
-            _coursePreferences = rawPrefs.map(
+            final unordered = rawPrefs.map(
               (k, v) => MapEntry(
                 k,
                 List<Map<String, dynamic>>.from(
@@ -206,12 +205,27 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
                 ),
               ),
             );
+            // Restore course priority order from combinations[0].courses (jsonb arrays preserve order)
+            final combosList = job['combinations'] is List ? job['combinations'] as List : const [];
+            if (combosList.isNotEmpty && combosList.first is Map && (combosList.first as Map)['courses'] is List) {
+              final ordered = <String, List<Map<String, dynamic>>>{};
+              for (final c in (combosList.first as Map)['courses'] as List) {
+                final code = ((c as Map)['course_code'] ?? '').toString().trim().toUpperCase();
+                if (unordered.containsKey(code) && !ordered.containsKey(code)) {
+                  ordered[code] = unordered[code]!;
+                }
+              }
+              for (final entry in unordered.entries) {
+                ordered.putIfAbsent(entry.key, () => entry.value);
+              }
+              _coursePreferences = ordered;
+            } else {
+              _coursePreferences = unordered;
+            }
           }
           _activeJobId = job['id']?.toString();
           _jobState = (job['state'] ?? _jobState).toString();
-          if (_jobState == 'ARMED' || _jobState == 'DORMANT_STEALTH' || _jobState == 'COMPLETED') {
-            _autoAdvisingOptIn = true;
-          }
+          _autoAdvisingOptIn = _jobState == 'ARMED' || _jobState == 'DORMANT_STEALTH' || _jobState == 'BURST_ACTIVE';
           if (job['enrolled'] is Map) {
             _enrolledResults = Map<String, dynamic>.from(job['enrolled'] as Map);
           }
@@ -223,11 +237,6 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
             _isConnected = true;
           }
         });
-
-        if (_activeJobId != null &&
-            (_jobState == 'ARMED' || _jobState == 'DORMANT_STEALTH' || _jobState == 'BURST_ACTIVE')) {
-          _startJobPolling(_activeJobId!);
-        }
       }
     } catch (_) {}
   }
@@ -262,6 +271,11 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
           const SnackBar(content: Text('Student ID & Password required to save to cloud.')),
         );
       }
+      return;
+    }
+
+    if (_autoAdvisingOptIn && _coursePreferences.isNotEmpty) {
+      await _launchAdvising(manual: false);
       return;
     }
 
@@ -307,17 +321,59 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
   }
 
   void _calculateAdvisingWindow(double credits) {
-    final now = DateTime.now();
-    var slot = credits >= 100
-        ? DateTime(now.year, now.month, now.day, 9, 0)
-        : credits >= 80
-            ? DateTime(now.year, now.month, now.day, 11, 30)
-            : credits >= 60
-                ? DateTime(now.year, now.month, now.day, 14, 0)
-                : credits >= 40
-                    ? DateTime(now.year, now.month, now.day, 9, 30)
-                    : DateTime(now.year, now.month, now.day, 12, 0);
-    if (slot.isBefore(now)) slot = slot.add(const Duration(days: 1));
+    final dept = (_portalProfile['Department'] ??
+            _portalProfile['Dept'] ??
+            _portalProfile['Program'] ??
+            ref.read(profileProvider).value?.departmentName ??
+            '')
+        .toString()
+        .toUpperCase();
+    bool hasAny(List<String> keys) => keys.any((k) => dept.contains(k));
+
+    DateTime slot;
+    if (credits >= 42.5) {
+      slot = DateTime(2026, 12, 3, 18, 0);
+    } else if (credits >= 38.5) {
+      slot = DateTime(2026, 12, 3, 19, 0);
+    } else if (credits >= 35.5) {
+      slot = DateTime(2026, 12, 3, 20, 0);
+    } else if (credits >= 33.5) {
+      slot = DateTime(2026, 12, 3, 21, 0);
+    } else if (credits >= 30.5) {
+      slot = DateTime(2026, 12, 3, 22, 0);
+    } else if (credits >= 25.5) {
+      slot = DateTime(2026, 12, 4, 9, 0);
+    } else if (credits >= 20.5) {
+      slot = DateTime(2026, 12, 4, 10, 0);
+    } else if (credits >= 15.5) {
+      slot = DateTime(2026, 12, 4, 11, 0);
+    } else if (credits >= 11.5) {
+      slot = DateTime(2026, 12, 4, 14, 30);
+    } else if (credits >= 0.5) {
+      if (hasAny(['CSE', 'ICE'])) {
+        slot = DateTime(2026, 12, 4, 16, 0);
+      } else if (hasAny(['CE', 'DSA', 'EEE', 'GEB', 'MATH', 'PHARM'])) {
+        slot = DateTime(2026, 12, 4, 17, 0);
+      } else if (hasAny(['BBA', 'ECO'])) {
+        slot = DateTime(2026, 12, 4, 18, 0);
+      } else if (hasAny(['ENG', 'IS', 'LL.B', 'LLB', 'LAW', 'SOC', 'PPHS'])) {
+        slot = DateTime(2026, 12, 4, 19, 0);
+      } else {
+        slot = DateTime(2026, 12, 4, 16, 0);
+      }
+    } else {
+      if (hasAny(['BBA', 'ECO'])) {
+        slot = DateTime(2026, 12, 4, 20, 0);
+      } else if (hasAny(['ENG', 'IS', 'LL.B', 'LLB', 'LAW', 'SOC', 'PPHS'])) {
+        slot = DateTime(2026, 12, 4, 21, 0);
+      } else if (hasAny(['CSE', 'ICE', 'EEE', 'CE'])) {
+        slot = DateTime(2026, 12, 4, 22, 0);
+      } else if (hasAny(['DSA', 'MATH', 'GEB'])) {
+        slot = DateTime(2026, 12, 5, 9, 0);
+      } else {
+        slot = DateTime(2026, 12, 4, 20, 0);
+      }
+    }
     setState(() => _advisingStartTime = slot);
   }
 
@@ -361,6 +417,7 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
       final name = (profile['StudentName'] ?? profile['Name'] ?? sid).toString();
       final courses = ((res['courses'] as List?) ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
 
+      final wasConnected = _isConnected;
       setState(() {
         _portalProfile = profile;
         _creditsCompleted = credits;
@@ -369,7 +426,9 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
         _isConnected = true;
         _isLoggingIn = false;
       });
-      _calculateAdvisingWindow(credits);
+      if (!wasConnected && !_isSavedToCloud) {
+        _calculateAdvisingWindow(credits);
+      }
       await _saveOfflineData();
 
       if (mounted) {
@@ -380,10 +439,16 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
       }
     } catch (e) {
       if (mounted) {
+        final msg = e.toString().replaceFirst('Exception: ', '');
         setState(() {
           _isLoggingIn = false;
-          _loginError = e.toString().replaceFirst('Exception: ', '');
+          _loginError = msg;
         });
+        if (_isConnected) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Re-sync failed: $msg')),
+          );
+        }
       }
     }
   }
@@ -454,6 +519,25 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
     HapticFeedback.selectionClick();
   }
 
+  void _reorderCoursePreferences(List<String> newPrimaryOrder) {
+    final reordered = <String, List<Map<String, dynamic>>>{};
+    for (final code in newPrimaryOrder) {
+      if (_coursePreferences.containsKey(code)) {
+        reordered[code] = _coursePreferences[code]!;
+      }
+      final labCode = '$code LAB';
+      if (_coursePreferences.containsKey(labCode)) {
+        reordered[labCode] = _coursePreferences[labCode]!;
+      }
+    }
+    for (final entry in _coursePreferences.entries) {
+      reordered.putIfAbsent(entry.key, () => entry.value);
+    }
+    setState(() => _coursePreferences = reordered);
+    _saveOfflineData();
+    HapticFeedback.selectionClick();
+  }
+
   Future<void> _launchAdvising({required bool manual}) async {
     final sid = _studentIdController.text.trim();
     final pwd = _passwordController.text.trim();
@@ -506,7 +590,6 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
         manual ? 'advising_sniper_manual_started' : 'advising_sniper_armed',
         properties: {'courses_count': _coursePreferences.length, 'combos_count': combos.length, 'state': _jobState},
       );
-      _startJobPolling(jobId);
       HapticFeedback.heavyImpact();
     } catch (e) {
       setState(() {
@@ -517,32 +600,10 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
     }
   }
 
-  void _startJobPolling(String jobId) {
-    _pollingTimer?.cancel();
-    _pollingTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
-      try {
-        final status = await ref.read(advisingSniperServiceProvider).getJobStatus(jobId);
-        if (!mounted) return;
-        setState(() {
-          _jobState = status['state'] ?? _jobState;
-          if (status['logs'] is List) _consoleLogs = List<String>.from(status['logs']);
-          if (status['enrolled'] is Map) _enrolledResults = Map<String, dynamic>.from(status['enrolled']);
-          if (status['course_results'] is Map) {
-            _courseResults = Map<String, dynamic>.from(status['course_results']);
-          }
-        });
-        if (_jobState == 'COMPLETED' || _jobState == 'FAILED' || _jobState == 'CANCELLED') {
-          _pollingTimer?.cancel();
-        }
-      } catch (_) {}
-    });
-  }
-
   Future<void> _cancelAutoAdvising() async {
     if (_activeJobId == null) return;
     try {
       await ref.read(advisingSniperServiceProvider).cancelJob(_activeJobId!);
-      _pollingTimer?.cancel();
       setState(() {
         _jobState = 'CANCELLED';
         _consoleLogs.add('[USER] Automated advising cancelled.');
@@ -623,12 +684,8 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
       WidgetsBinding.instance.addPostFrameCallback((_) => redirectLockedTab(automationLockMsg));
     }
 
-    final sid = _studentIdController.text.trim();
-    final watermark = sid.isNotEmpty ? 'EWUMate • $sid' : 'EWUMate Protected';
-
     return ScreenshotGuard(
-      enabled: _isConnected,
-      watermarkText: watermark,
+      enabled: _isConnected && _tabs.index == 1,
       child: FullGradientScaffold(
       appBar: EWUmateAppBar(
         title: 'Advising & Faculty Prefs',
@@ -710,6 +767,7 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
                         onSearchChanged: (v) => setState(() => _searchQuery = v),
                         onSelectedOnlyChanged: (v) => setState(() => _showSelectedOnly = v),
                         onToggleSection: _toggleSectionPreference,
+                        onReorderCourses: _reorderCoursePreferences,
                         onViewCombos: () => showCombinationsPreviewSheet(context, combos),
                         onSaveAndAutomate: () async {
                           await _saveToCloud(showFeedback: true);

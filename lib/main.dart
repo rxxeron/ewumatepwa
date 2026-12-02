@@ -29,16 +29,14 @@ Future<void> _bootloader(CacheService cache) async {
     if (kDebugMode) debugPrint('[Boot] Cache init error: $e'); 
   }
   
-  // 2. Firebase Layer (Gracefully skipped on Web to prevent JS Object crashes)
-  if (!kIsWeb) {
-    try {
-      await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  // 2. Firebase Layer (safe try/catch so unsupported web browsers never crash boot)
+  try {
+    await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+    if (!kIsWeb) {
       FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
-    } catch (e) {
-      if (kDebugMode) debugPrint('[Boot] Firebase init error: $e');
     }
-  } else {
-    if (kDebugMode) debugPrint('[Boot] Web detected: Bypassing Firebase init.');
+  } catch (e) {
+    if (kDebugMode) debugPrint('[Boot] Firebase init error: $e');
   }
 
   // 3. Supabase Layer
