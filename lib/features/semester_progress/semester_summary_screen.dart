@@ -185,6 +185,7 @@ class _SemesterSummaryScreenState extends ConsumerState<SemesterSummaryScreen>
                 onRefresh: () async {
                   // Analytics are read locally, so pull server changes first.
                   await RefreshUtils.syncNow(ref);
+                  if (!mounted) return;
                   ref.invalidate(currentAnalyticsProvider);
                   ref.invalidate(currentProfileFutureProvider);
                   ref.invalidate(currentSemesterMarksProvider);
@@ -252,6 +253,7 @@ class _SemesterSummaryScreenState extends ConsumerState<SemesterSummaryScreen>
                 backgroundColor: colors.surfaceNavyBlue,
                 onRefresh: () async {
                   await RefreshUtils.syncNow(ref);
+                  if (!mounted) return;
                   ref.invalidate(currentSemesterMarksProvider);
                   await Future.delayed(const Duration(milliseconds: 300));
                 },
@@ -280,6 +282,7 @@ class _SemesterSummaryScreenState extends ConsumerState<SemesterSummaryScreen>
                 backgroundColor: colors.surfaceNavyBlue,
                 onRefresh: () async {
                   await RefreshUtils.syncNow(ref);
+                  if (!mounted) return;
                   ref.invalidate(allSemesterSummariesProvider);
                   await Future.delayed(const Duration(milliseconds: 300));
                 },

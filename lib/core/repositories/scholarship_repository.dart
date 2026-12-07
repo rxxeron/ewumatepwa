@@ -5,6 +5,7 @@ import '../models/models/scholarship_rule_model.dart';
 import '../providers/supabase_provider.dart';
 import '../data/data_providers.dart';
 import '../data/db/app_database.dart';
+import '../data/repos/local_queries.dart';
 import '../utils/grade_helper.dart';
 
 part 'scholarship_repository.g.dart';
@@ -18,11 +19,11 @@ class ScholarshipRepository {
 
   /// Policies from the local database (scope `reference`); network only before the first sync.
   Future<List<ScholarshipRule>> _policies() async {
-    var rows = await _db.getRows('scholarship_policies');
-    if (rows.isEmpty) {
-      final response = await _supabase.from('scholarship_policies').select();
-      rows = (response as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
-    }
+    final rows = await LocalQueries(_db).rowsOrServer(
+      'scholarship_policies',
+      scope: 'reference',
+      server: () async => await _supabase.from('scholarship_policies').select(),
+    );
     return rows.map(ScholarshipRule.fromMap).toList();
   }
 

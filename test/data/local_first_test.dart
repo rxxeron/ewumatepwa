@@ -62,8 +62,8 @@ void main() {
         },
       );
       expect(called, isFalse);
-      // Postgres DESC puts nulls first.
-      expect(rows.map((r) => r['code']), ['summer2026', 'fall2026']);
+      // postgrest-dart sends nullslast for DESC too.
+      expect(rows.map((r) => r['code']), ['fall2026', 'summer2026']);
     });
 
     test('falls back to local rows when the server read fails', () async {

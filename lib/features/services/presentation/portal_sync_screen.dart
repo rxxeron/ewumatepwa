@@ -18,6 +18,8 @@ import '../../../core/widgets/ewumate_app_bar.dart';
 import '../../../core/widgets/glass_kit.dart';
 import '../../../core/services/cache_service.dart';
 import '../../../core/providers/academic_providers.dart';
+import '../../../core/utils/refresh_utils.dart';
+import '../../advising/presentation/user_academic_providers.dart';
 import '../../auth/auth_providers.dart';
 import '../../onboarding/onboarding_repository.dart';
 import '../repositories/portal_sync_repository.dart';
@@ -562,7 +564,18 @@ class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen>
         await ref.read(onboardingRepositoryProvider).recalculateStats(activeSemCode);
       } catch (_) {}
 
-      ref.invalidate(profileProvider);
+      // The import wrote to the server directly. Screens read the local copy,
+      // so pull those changes before they re-read (a dropped course must not
+      // linger in the schedule or in advising). Offline: the next sync does it.
+      try {
+        await ref.read(syncCoordinatorProvider)?.syncNow(force: true).timeout(const Duration(seconds: 20));
+      } catch (_) {}
+
+      if (mounted) {
+        ref.invalidate(profileProvider);
+        ref.invalidate(excludedCourseCodesProvider);
+        RefreshUtils.refreshAcademicData(ref);
+      }
 
       TelemetryService.trackEvent(
         'portal_sync_completed',

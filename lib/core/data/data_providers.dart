@@ -77,8 +77,8 @@ Future<Map<String, dynamic>> readSyncFlags(AppDatabase db) async {
 }
 
 /// Wires every "something may have changed" trigger to one debounced sync:
-/// first frame, app resume, network back, FCM data
-/// message, pull-to-refresh / local writes (via [SyncSignals]).
+/// first frame, app resume, network back, FCM data message, a foreground poll
+/// (the PWA gets no pushes), pull-to-refresh / local writes (via [SyncSignals]).
 class SyncCoordinator {
   final Ref _ref;
   final SyncEngine _engine;
@@ -88,6 +88,7 @@ class SyncCoordinator {
   final _subs = <StreamSubscription<dynamic>>[];
   AppLifecycleListener? _lifecycle;
   Timer? _debounce;
+  Timer? _poll;
   DateTime? _lastAutoScheduleAt;
   bool _pendingForce = false;
   bool _disposed = false;
@@ -111,6 +112,19 @@ class SyncCoordinator {
       if (_disposed || flags['enabled'] == false) return;
       if (flags['push'] != false) unawaited(_registerPush());
     });
+
+    // Pushes never reach the web build and can be refused on phones, so an open,
+    // visible app still asks the server (one sync_check) every few minutes.
+    _poll = Timer.periodic(pollInterval, (_) => _onPoll());
+  }
+
+  static const pollInterval = Duration(minutes: 3);
+
+  void _onPoll() {
+    final visible = WidgetsBinding.instance.lifecycleState;
+    if (visible != null && visible != AppLifecycleState.resumed) return;
+    if (_lastAutoScheduleAt != null && DateTime.now().difference(_lastAutoScheduleAt!) < const Duration(minutes: 2)) return;
+    schedule();
   }
 
   /// Avoid hammering sync_check() when the user quickly switches tabs/apps back and forth.
@@ -201,6 +215,7 @@ class SyncCoordinator {
   void dispose() {
     _disposed = true;
     _debounce?.cancel();
+    _poll?.cancel();
     _lifecycle?.dispose();
     for (final s in _subs) {
       s.cancel();

@@ -144,6 +144,7 @@ class _SemesterProgressScreenState extends ConsumerState<SemesterProgressScreen>
                 onPressed: () async {
                   HapticFeedback.lightImpact();
                   await RefreshUtils.syncNow(ref);
+                  if (!mounted) return;
                   RefreshUtils.refreshAcademicData(ref);
                   ref.invalidate(semesterProgressDataProvider(activeSemCode));
                 },
@@ -181,6 +182,7 @@ class _SemesterProgressScreenState extends ConsumerState<SemesterProgressScreen>
               return RefreshIndicator(
                 onRefresh: () async {
                   await RefreshUtils.syncNow(ref);
+                  if (!mounted) return;
                   RefreshUtils.refreshAcademicData(ref);
                   ref.invalidate(semesterProgressDataProvider(activeSemCode));
                 },
@@ -199,6 +201,7 @@ class _SemesterProgressScreenState extends ConsumerState<SemesterProgressScreen>
                               actionLabel: 'Sync Portal Routine',
                               onAction: () async {
                                 await RefreshUtils.syncNow(ref);
+                                if (!mounted) return;
                                 RefreshUtils.refreshAcademicData(ref);
                                 ref.invalidate(semesterProgressDataProvider(activeSemCode));
                               },

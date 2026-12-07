@@ -80,13 +80,14 @@ class LocalFirst {
 
 /// Row comparison like PostgREST's `.order(column, ascending: ...)`: numbers
 /// numerically, anything else as text (ISO timestamps sort correctly as text);
-/// nulls last ascending and first descending, as in Postgres.
+/// nulls last in both directions, because postgrest-dart sends `nullslast`
+/// unless `nullsFirst: true` is passed.
 int Function(Map<String, dynamic>, Map<String, dynamic>) rowOrder(String column, {bool ascending = true}) =>
     (a, b) {
       final x = a[column], y = b[column];
       if (x == null || y == null) {
         if (x == y) return 0;
-        return (x == null ? 1 : -1) * (ascending ? 1 : -1);
+        return x == null ? 1 : -1;
       }
       final c = x is num && y is num ? x.compareTo(y) : '$x'.compareTo('$y');
       return ascending ? c : -c;

@@ -148,6 +148,8 @@ class _GradeEntryScreenState extends ConsumerState<GradeEntryScreen> {
     setState(() => _isSaving = true);
 
     try {
+      final outbox = ref.read(outboxProvider);
+      final queuedBefore = await outbox.lastId();
       for (final enrollment in pendingGrades) {
         final eid = enrollment['id'];
         final grade = _selectedGrades[eid];
@@ -174,6 +176,21 @@ class _GradeEntryScreenState extends ConsumerState<GradeEntryScreen> {
       try {
         await ref.read(syncCoordinatorProvider)?.syncNow(force: true).timeout(const Duration(seconds: 10));
       } catch (_) {}
+
+      // The server refused a grade: the outbox has already put the row back,
+      // so stay here and say why. Ops still queued (offline) are not refusals;
+      // they are sent on the next sync.
+      final rejected = await outbox.failedAfter(queuedBefore, tbl: 'enrollments');
+      if (rejected.isNotEmpty) {
+        ref.invalidate(pendingGradesProvider);
+        if (mounted) {
+          final reason = rejected.first.lastError ?? 'The server did not accept the grade.';
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Could not save grades: $reason', style: GoogleFonts.sora())),
+          );
+        }
+        return;
+      }
 
       ref.invalidate(pendingGradesProvider);
       ref.invalidate(requiresGradeEntryProvider);
@@ -229,8 +246,13 @@ class _GradeEntryScreenState extends ConsumerState<GradeEntryScreen> {
       ),
       body: RefreshIndicator(
         onRefresh: () async {
+          // The list is read locally: pull server changes (a grade entered on
+          // another device) first. A failed sync keeps the local list.
+          try {
+            await ref.read(syncCoordinatorProvider)?.syncNow(force: true).timeout(const Duration(seconds: 20));
+          } catch (_) {}
+          if (!mounted) return;
           ref.invalidate(pendingGradesProvider);
-          await Future.delayed(const Duration(milliseconds: 500));
         },
         color: AppColors.primaryCyan,
         backgroundColor: AppColors.surfaceNavyBlue,

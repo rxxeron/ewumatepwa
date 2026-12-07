@@ -1,10 +1,10 @@
 import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import '../../../../core/data/data_providers.dart';
-import '../../../../core/data/db/app_database.dart';
-import '../../../../core/data/repos/local_first.dart';
-import '../../../../core/providers/supabase_provider.dart';
+import '../../../core/data/data_providers.dart';
+import '../../../core/data/db/app_database.dart';
+import '../../../core/data/repos/local_first.dart';
+import '../../../core/providers/supabase_provider.dart';
 
 class FacultyAssignmentItem {
   final String courseCode;
@@ -105,7 +105,7 @@ class FacultyAssignmentRepository {
       server: () async => List<Map<String, dynamic>>.from(await _client
           .from('faculty_master')
           .select('short_name, full_name, designation_name')
-          .order('short_name')),
+          .order('short_name', ascending: true)), // postgrest-dart defaults to descending
     );
   }
 

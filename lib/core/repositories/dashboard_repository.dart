@@ -30,16 +30,14 @@ class DashboardRepository {
     }
     // New install: the user scope has not completed its first pull yet, so read
     // the row from the server once. After that, a missing local row is real.
-    try {
-      return await Supabase.instance.client
-          .from(table)
-          .select()
-          .eq('user_id', userId)
-          .eq('semester_code', CourseUtils.cleanSemester(semesterCode))
-          .maybeSingle();
-    } catch (_) {
-      return null;
-    }
+    // A failed read is rethrown so the screen shows its error state instead of
+    // zeros that look like real figures.
+    return Supabase.instance.client
+        .from(table)
+        .select()
+        .eq('user_id', userId)
+        .eq('semester_code', CourseUtils.cleanSemester(semesterCode))
+        .maybeSingle();
   }
 
   Future<bool> _userScopeSynced(String userId) => _db.isScopeSynced(ScopeCatalog.userScope(userId));

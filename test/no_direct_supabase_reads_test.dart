@@ -18,19 +18,14 @@ const _allowed = <String, int>{
   // Accepted fallbacks: local read first, server only before the first sync.
   'lib/core/providers/feature_flag_provider.dart|screen_locks': 1,
   'lib/core/repositories/active_semester_repository.dart|active_semester': 1,
-  'lib/core/repositories/active_semester_repository.dart|semesters': 1,
   'lib/core/repositories/course_repository.dart|course_metadata': 1,
   'lib/core/repositories/course_repository.dart|courses_*': 1,
   'lib/core/repositories/faculty_repository.dart|courses_*': 1,
-  'lib/core/repositories/faculty_repository.dart|faculty_master': 1,
   // office hours: approved-hours fallback, the user's own submissions (any status;
   // the faculty scope may hold only approved rows) and the submission insert.
   'lib/core/repositories/office_hours_repository.dart|faculty_office_hours': 3,
   'lib/core/repositories/progress_repository.dart|programs': 1,
   'lib/core/repositories/schedule_repository.dart|enrollments': 1,
-  'lib/core/repositories/scholarship_repository.dart|scholarship_policies': 1,
-  'lib/features/semester_progress/semester_summary_providers.dart|grade_scale': 1,
-  'lib/features/tutorials/data/tutorials_repository.dart|tutorials': 1,
 
   // profile_repository: first-sign-in fallback read + server-managed app_version update.
   'lib/core/repositories/profile_repository.dart|profiles': 2,
@@ -116,6 +111,15 @@ void main() {
       if (sites.length > allowed) {
         problems.add('${sites.join(', ')}: ${sites.length} direct .from() on a synced table, '
             '$allowed allowed. Read it locally (see LocalFirst) or add it to the allowlist with a reason.');
+      }
+    });
+    // An allowance larger than the file's real count would let a new direct
+    // read slip in unnoticed, so it must match exactly.
+    _allowed.forEach((key, allowed) {
+      final used = counts[key]?.length ?? 0;
+      if (used < allowed) {
+        problems.add('$key: allowlisted for $allowed direct .from() but only $used found. '
+            'Lower or remove the allowance.');
       }
     });
     expect(problems, isEmpty, reason: problems.join('\n'));

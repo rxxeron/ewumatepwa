@@ -200,16 +200,32 @@ final screenLocksProvider = StreamProvider<ScreenLocksConfig>((ref) {
     cacheLoaded = true;
   }
 
+  Future<void> saveCache(List<Map<String, dynamic>> value) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_screenLocksCacheKey, jsonEncode(value));
+    } catch (_) {}
+  }
+
   Future<void> emit() async {
     final r = rows;
     final s = synced;
     if (r == null || s == null || controller.isClosed) return;
     if (r.isNotEmpty || s) {
       controller.add(ScreenLocksConfig.fromRows(r));
+      // Keep the saved copy current too, so an older build (which reads only
+      // this key) still has the newest locks after a rollback.
+      unawaited(saveCache(r));
       return;
     }
     if (!cacheLoaded) await loadCache();
     if (stale) {
+      // Enforce the saved locks while the server read runs; a slow or stalled
+      // request must not leave locked screens open.
+      final saved = direct;
+      if (saved != null && !fetching && !controller.isClosed && synced != true && (rows?.isEmpty ?? true)) {
+        controller.add(saved);
+      }
       // A read is already running: it emits when done, and re-reads if a
       // resume happened meanwhile.
       if (fetching) return;
@@ -227,10 +243,7 @@ final screenLocksProvider = StreamProvider<ScreenLocksConfig>((ref) {
           if (controller.isClosed) return;
           if (result != null) {
             direct = ScreenLocksConfig.fromRows(result);
-            try {
-              final prefs = await SharedPreferences.getInstance();
-              await prefs.setString(_screenLocksCacheKey, jsonEncode(result));
-            } catch (_) {}
+            await saveCache(result);
           }
           // A resume while this read ran: read again so the post-resume state
           // wins. A failed re-read keeps the last good locks.

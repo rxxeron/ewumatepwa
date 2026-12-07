@@ -1,12 +1,12 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import '../../../../core/data/data_providers.dart';
-import '../../../../core/data/db/app_database.dart';
-import '../../../../core/data/repos/local_first.dart';
-import '../../../../core/providers/supabase_provider.dart';
-import '../../../../core/utils/course_utils.dart';
-import '../../../../core/services/portal_service.dart';
+import '../../../core/data/data_providers.dart';
+import '../../../core/data/db/app_database.dart';
+import '../../../core/data/repos/local_first.dart';
+import '../../../core/providers/supabase_provider.dart';
+import '../../../core/utils/course_utils.dart';
+import '../../../core/services/portal_service.dart';
 
 final portalSyncRepositoryProvider = Provider<PortalSyncRepository>((ref) {
   final supabase = ref.watch(supabaseClientProvider);
