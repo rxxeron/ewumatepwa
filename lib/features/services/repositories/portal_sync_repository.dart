@@ -1,19 +1,23 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../../../core/data/data_providers.dart';
+import '../../../../core/data/db/app_database.dart';
+import '../../../../core/data/repos/local_first.dart';
 import '../../../../core/providers/supabase_provider.dart';
 import '../../../../core/utils/course_utils.dart';
 import '../../../../core/services/portal_service.dart';
 
 final portalSyncRepositoryProvider = Provider<PortalSyncRepository>((ref) {
   final supabase = ref.watch(supabaseClientProvider);
-  return PortalSyncRepository(supabase);
+  return PortalSyncRepository(supabase, ref.watch(appDatabaseProvider));
 });
 
 class PortalSyncRepository {
   final SupabaseClient _supabase;
+  final AppDatabase _db;
 
-  PortalSyncRepository(this._supabase);
+  PortalSyncRepository(this._supabase, this._db);
 
   /// Fetch human-readable course names for a given semester
   Future<Map<String, String>> fetchCourseNames(String activeSemCode) async {
@@ -31,7 +35,10 @@ class PortalSyncRepository {
       }
     } catch (_) {
       try {
-        final metaRes = await _supabase.from('course_metadata').select('code, name');
+        final metaRes = await LocalFirst(_db).rows(
+          'course_metadata',
+          server: () async => List<Map<String, dynamic>>.from(await _supabase.from('course_metadata').select('code, name')),
+        );
         for (final row in metaRes as List) {
           final code = (row['code'] ?? '').toString();
           final name = (row['name'] ?? '').toString();
@@ -197,9 +204,11 @@ class PortalSyncRepository {
     String resolvedDeptName = profile.departmentName.trim();
 
     try {
-      final progsRes = await _supabase
-          .from('programs')
-          .select('program_code, name, department_name');
+      final progsRes = await LocalFirst(_db).rows(
+        'programs',
+        server: () async =>
+            List<Map<String, dynamic>>.from(await _supabase.from('programs').select('program_code, name, department_name')),
+      );
       final progs = List<Map<String, dynamic>>.from(progsRes as List);
 
       Map<String, dynamic>? match = progs.firstWhere(

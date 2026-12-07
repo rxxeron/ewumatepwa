@@ -7,6 +7,8 @@ import '../../../core/models/profile.dart';
 import '../../../core/repositories/profile_repository.dart';
 import '../../../core/providers/academic_providers.dart';
 import '../../../core/providers/supabase_provider.dart';
+import '../../../core/data/data_providers.dart';
+import '../../../core/data/repos/local_first.dart';
 import '../../../core/utils/course_utils.dart';
 import 'widgets/reminder_duration_picker_dialog.dart';
 import 'widgets/reminder_schedule_preview_sheet.dart';
@@ -39,6 +41,7 @@ class _ReminderSettingsScreenState extends ConsumerState<ReminderSettingsScreen>
   Future<void> _loadEnrolledCourses() async {
     final supabase = ref.read(supabaseClientProvider);
     final user = supabase.auth.currentUser;
+    final local = LocalFirst(ref.read(appDatabaseProvider), userId: user?.id);
     final Set<String> coursesSet = {};
 
     if (user != null) {
@@ -57,11 +60,15 @@ class _ReminderSettingsScreenState extends ConsumerState<ReminderSettingsScreen>
         try {
           final profile = ref.read(userProfileProvider).value;
           final track = CourseUtils.normalizeTrack(profile?.track);
-          final semRes = await supabase
-              .from('active_semester')
-              .select('current_semester_code')
-              .eq('track', track)
-              .maybeSingle();
+          final semRes = await local.row(
+            'active_semester',
+            where: (r) => r['track'] == track,
+            server: () => supabase
+                .from('active_semester')
+                .select('current_semester_code')
+                .eq('track', track)
+                .maybeSingle(),
+          );
           activeSem = semRes?['current_semester_code']?.toString();
         } catch (e) {
           debugPrint('[ReminderSettings] active_semester fallback error: $e');
@@ -75,12 +82,16 @@ class _ReminderSettingsScreenState extends ConsumerState<ReminderSettingsScreen>
 
       // 1. Check weekly_grid_cache for the active semester ONLY
       try {
-        final stateRes = await supabase
-            .from('user_semester_states')
-            .select('weekly_grid_cache, semester_code')
-            .eq('user_id', user.id)
-            .inFilter('semester_code', possibleCodes)
-            .maybeSingle();
+        final stateRes = await local.row(
+          'user_semester_states',
+          where: (r) => r['user_id'] == user.id && possibleCodes.contains(r['semester_code']),
+          server: () => supabase
+              .from('user_semester_states')
+              .select('weekly_grid_cache, semester_code')
+              .eq('user_id', user.id)
+              .inFilter('semester_code', possibleCodes)
+              .maybeSingle(),
+        );
 
         final grid = stateRes?['weekly_grid_cache'] as Map<String, dynamic>? ?? {};
         for (final dayClasses in grid.values) {
@@ -98,11 +109,15 @@ class _ReminderSettingsScreenState extends ConsumerState<ReminderSettingsScreen>
       // 2. If weekly_grid_cache had no courses, check enrollments for active semester ONLY
       if (coursesSet.isEmpty) {
         try {
-          final enrollments = await supabase
-              .from('enrollments')
-              .select('course_code')
-              .eq('user_id', user.id)
-              .inFilter('semester_code', possibleCodes);
+          final enrollments = await local.rows(
+            'enrollments',
+            where: (r) => r['user_id'] == user.id && possibleCodes.contains(r['semester_code']),
+            server: () async => List<Map<String, dynamic>>.from(await supabase
+                .from('enrollments')
+                .select('course_code')
+                .eq('user_id', user.id)
+                .inFilter('semester_code', possibleCodes)),
+          );
           for (final row in enrollments) {
             final code = (row['course_code'] ?? '').toString().trim().toUpperCase();
             if (code.isNotEmpty) coursesSet.add(code);
