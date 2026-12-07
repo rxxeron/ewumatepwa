@@ -9,6 +9,8 @@ import 'providers/study_vault_providers.dart';
 import '../data/repositories/study_vault_repository.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/data/data_providers.dart';
+import '../../../core/data/repos/local_first.dart';
 import '../../../core/widgets/ewumate_app_bar.dart';
 import '../../../core/widgets/glass_kit.dart';
 import 'widgets/paginated_search_bottom_sheet.dart';
@@ -78,10 +80,14 @@ class _UploadStudyMaterialScreenState extends ConsumerState<UploadStudyMaterialS
     try {
       // Fetch semesters dynamically from the database to ensure we support all current semesters
       final List<Map<String, String>> dbSemesters = [];
-      final semesterRes = await Supabase.instance.client
-          .from('semesters')
-          .select('code, title')
-          .order('code', ascending: false);
+      final semesterRes = await LocalFirst(ref.read(appDatabaseProvider)).rows(
+        'semesters',
+        compare: rowOrder('code', ascending: false),
+        server: () async => List<Map<String, dynamic>>.from(await Supabase.instance.client
+            .from('semesters')
+            .select('code, title')
+            .order('code', ascending: false)),
+      );
           
       final rows = semesterRes as List;
       for (var row in rows) {

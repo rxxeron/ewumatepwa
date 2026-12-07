@@ -157,6 +157,22 @@ class ScopeCatalog {
     return null;
   }
 
+  /// Scope that keeps local table [localTable] (`my_faculty_reviews` for the user's own
+  /// reviews), or null when the table is not synced. User tables need [userId].
+  static String? scopeOf(String localTable, {String? userId}) {
+    bool kept(List<ScopeTable> tables) => tables.any((t) => t.local == localTable);
+    if (kept(userTables)) return userId == null ? null : userScope(userId);
+    if (kept(notifTables)) return userId == null ? null : notifsScope(userId);
+    if (kept(metaTables)) return 'meta';
+    if (kept(referenceTables)) return 'reference';
+    if (kept(lockTables)) return 'locks';
+    if (kept(facultyTables)) return 'faculty';
+    if (kept(reviewTables)) return 'reviews';
+    final m = RegExp(r'^(courses|calendar)_([a-z]+\d{4})(?:_phrm_llb)?$').firstMatch(localTable);
+    if (m == null) return null;
+    return m.group(1) == 'courses' ? coursesScope(m.group(2)!) : calendarScope(m.group(2)!);
+  }
+
   /// Local table name for a server table within a scope (only differs for own reviews).
   static String localTableFor(String scope, String serverTable) {
     for (final t in tablesFor(scope, semesterTables: {serverTable})) {

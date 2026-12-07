@@ -6,6 +6,8 @@ import '../../../core/repositories/auth_repository.dart';
 import '../../../core/models/course_metadata.dart';
 import '../../../core/models/active_semester.dart';
 import '../../../core/providers/supabase_provider.dart';
+import '../../../core/data/data_providers.dart';
+import '../../../core/data/repos/local_first.dart';
 import '../../../core/providers/academic_providers.dart';
 
 final activeSemesterProvider = FutureProvider<ActiveSemester?>((ref) async {
@@ -119,7 +121,12 @@ final courseFacultiesProvider = FutureProvider.autoDispose.family<List<String>, 
   final supabase = ref.watch(supabaseClientProvider);
   try {
     final cleanCode = courseCode.replaceAll(' ', '').toUpperCase();
-    final res = await supabase.from(tableName).select('faculty_initials').eq('course_code', cleanCode);
+    final res = await LocalFirst(ref.watch(appDatabaseProvider)).rows(
+      tableName,
+      where: (r) => r['course_code'] == cleanCode,
+      server: () async =>
+          List<Map<String, dynamic>>.from(await supabase.from(tableName).select('faculty_initials').eq('course_code', cleanCode)),
+    );
     final Set<String> initials = {};
     for (final r in res as List) {
        final f = r['faculty_initials']?.toString().toUpperCase().trim();

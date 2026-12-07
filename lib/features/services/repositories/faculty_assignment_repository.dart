@@ -1,6 +1,9 @@
 import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../../../core/data/data_providers.dart';
+import '../../../../core/data/db/app_database.dart';
+import '../../../../core/data/repos/local_first.dart';
 import '../../../../core/providers/supabase_provider.dart';
 
 class FacultyAssignmentItem {
@@ -91,15 +94,19 @@ class FacultyAssignmentSubmission {
 
 class FacultyAssignmentRepository {
   final SupabaseClient _client;
+  final AppDatabase _db;
 
-  FacultyAssignmentRepository(this._client);
+  FacultyAssignmentRepository(this._client, this._db);
 
   Future<List<Map<String, dynamic>>> fetchFacultyMasterList() async {
-    final res = await _client
-        .from('faculty_master')
-        .select('short_name, full_name, designation_name')
-        .order('short_name');
-    return List<Map<String, dynamic>>.from(res as List);
+    return LocalFirst(_db).rows(
+      'faculty_master',
+      compare: rowOrder('short_name'),
+      server: () async => List<Map<String, dynamic>>.from(await _client
+          .from('faculty_master')
+          .select('short_name, full_name, designation_name')
+          .order('short_name')),
+    );
   }
 
   Future<String> uploadScreenshot(Uint8List bytes, String fileName) async {
@@ -190,5 +197,5 @@ class FacultyAssignmentRepository {
 
 final facultyAssignmentRepositoryProvider = Provider<FacultyAssignmentRepository>((ref) {
   final supabase = ref.watch(supabaseClientProvider);
-  return FacultyAssignmentRepository(supabase);
+  return FacultyAssignmentRepository(supabase, ref.watch(appDatabaseProvider));
 });

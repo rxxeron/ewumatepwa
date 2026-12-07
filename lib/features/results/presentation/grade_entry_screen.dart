@@ -13,10 +13,11 @@ import '../../semester_progress/semester_summary_providers.dart';
 import '../../../core/models/grade_scale.dart';
 import '../../../core/utils/error_utils.dart';
 import '../../../core/data/data_providers.dart';
+import '../../../core/data/repos/local_first.dart';
+import '../../../core/data/repos/local_writer.dart';
 import '../../../core/data/sync/scope_catalog.dart';
 import '../../auth/auth_providers.dart';
 import '../../../core/providers/supabase_provider.dart';
-import '../../../core/data/repos/local_queries.dart';
 
 // Provides the list of enrollments needing grades (filtered by blocking logic)
 final pendingGradesProvider = FutureProvider<List<Map<String, dynamic>>>((
@@ -38,17 +39,16 @@ final pendingGradesProvider = FutureProvider<List<Map<String, dynamic>>>((
     final track = isBi ? 'bi_semester' : 'tri_semester';
 
     final client = ref.read(supabaseClientProvider);
-    final local = LocalQueries(ref.read(appDatabaseProvider));
-    final activeSemRes = (await local.rowsOrServer(
+    final local = LocalFirst(ref.read(appDatabaseProvider), userId: user.id);
+    final activeSemRes = await local.row(
       'active_semester',
-      scope: 'meta',
       where: (r) => r['track'] == track,
       server: () => client
           .from('active_semester')
           .select('current_semester_code, next_semester_code, grade_submission_start')
-          .eq('track', track),
-    ))
-        .firstOrNull;
+          .eq('track', track)
+          .maybeSingle(),
+    );
 
     final activeCode = activeSemRes?['current_semester_code'] as String?;
     final nextCode = activeSemRes?['next_semester_code'] as String?;
@@ -63,17 +63,18 @@ final pendingGradesProvider = FutureProvider<List<Map<String, dynamic>>>((
     }
 
     // 2. Query ALL enrollments with 'enrolled' status that have no grade
-    final allData = await local.rowsOrServer(
+    final res = await local.rows(
       'enrollments',
-      scope: ScopeCatalog.userScope(user.id),
       where: (r) => r['user_id'] == user.id && r['status'] == 'enrolled' && r['grade'] == null,
-      server: () => client
+      server: () async => List<Map<String, dynamic>>.from(await client
           .from('enrollments')
           .select('id, course_code, section, semester_code, status, grade')
           .eq('user_id', user.id)
           .eq('status', 'enrolled')
-          .isFilter('grade', null),
+          .isFilter('grade', null)),
     );
+
+    final allData = List<Map<String, dynamic>>.from(res);
 
     // 3. Filter: Only show those that are actually blocking
     // - Past courses (Phase 1)
@@ -155,14 +156,19 @@ class _GradeEntryScreenState extends ConsumerState<GradeEntryScreen> {
         final status = grade == 'W'
             ? 'withdrawn'
             : (grade == 'I' ? 'incomplete' : 'completed');
-        await ref.read(supabaseClientProvider)
-            .from('enrollments')
-            .update({
-              'grade': grade,
-              'grade_points': _getDynamicGradePoint(grade, scale, enrollment['semester_code'] ?? ''),
-              'status': status,
-            })
-            .eq('id', eid);
+        final values = {
+          'grade': grade,
+          'grade_points': _getDynamicGradePoint(grade, scale, enrollment['semester_code'] ?? ''),
+          'status': status,
+        };
+        // Through the outbox: the local row changes at once and the server
+        // update is sent by the sync below (or the next one, if offline).
+        final writer = ref.read(localWriterProvider);
+        if (writer != null) {
+          await writer.update('enrollments', '$eid', values, label: 'Grade entry');
+        } else {
+          await ref.read(supabaseClientProvider).from('enrollments').update(values).eq('id', eid);
+        }
       }
 
       try {
