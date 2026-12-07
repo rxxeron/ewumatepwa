@@ -77,8 +77,8 @@ Future<Map<String, dynamic>> readSyncFlags(AppDatabase db) async {
 }
 
 /// Wires every "something may have changed" trigger to one debounced sync:
-/// first frame, app resume, network back, Realtime on sync.versions, FCM data
-/// message, pull-to-refresh / local writes (via [SyncSignals]).
+/// first frame, app resume, network back, FCM data message, a foreground poll
+/// (the PWA gets no pushes), pull-to-refresh / local writes (via [SyncSignals]).
 class SyncCoordinator {
   final Ref _ref;
   final SyncEngine _engine;
@@ -87,8 +87,8 @@ class SyncCoordinator {
 
   final _subs = <StreamSubscription<dynamic>>[];
   AppLifecycleListener? _lifecycle;
-  RealtimeChannel? _channel;
   Timer? _debounce;
+  Timer? _poll;
   DateTime? _lastAutoScheduleAt;
   bool _pendingForce = false;
   bool _disposed = false;
@@ -110,9 +110,21 @@ class SyncCoordinator {
       schedule(delay: Duration.zero);
       final flags = await readSyncFlags(_db);
       if (_disposed || flags['enabled'] == false) return;
-      if (flags['realtime'] != false) _subscribeRealtime();
       if (flags['push'] != false) unawaited(_registerPush());
     });
+
+    // Pushes never reach the web build and can be refused on phones, so an open,
+    // visible app still asks the server (one sync_check) every few minutes.
+    _poll = Timer.periodic(pollInterval, (_) => _onPoll());
+  }
+
+  static const pollInterval = Duration(minutes: 3);
+
+  void _onPoll() {
+    final visible = WidgetsBinding.instance.lifecycleState;
+    if (visible != null && visible != AppLifecycleState.resumed) return;
+    if (_lastAutoScheduleAt != null && DateTime.now().difference(_lastAutoScheduleAt!) < const Duration(minutes: 2)) return;
+    schedule();
   }
 
   /// Avoid hammering sync_check() when the user quickly switches tabs/apps back and forth.
@@ -125,7 +137,7 @@ class SyncCoordinator {
     schedule();
   }
 
-  /// Debounced: bursts of triggers (Realtime fan-out, typing) become one sync.
+  /// Debounced: bursts of triggers (pushes, typing) become one sync.
   void schedule({bool force = false, Duration delay = const Duration(milliseconds: 600)}) {
     if (_disposed) return;
     _pendingForce |= force;
@@ -139,31 +151,6 @@ class SyncCoordinator {
   }
 
   Future<SyncReport> syncNow({bool force = false}) => _engine.sync(force: force);
-
-  void _subscribeRealtime() {
-    final myUid = _engine.userId;
-    final myUserScope = 'user:$myUid';
-    final myNotifsScope = 'notifs:$myUid';
-    _channel = _client
-        .channel('sync-versions')
-        .onPostgresChanges(
-          event: PostgresChangeEvent.all,
-          schema: 'sync',
-          table: 'versions',
-          callback: (payload) {
-            // Ignore other users' private scope bumps so we don't fan-out sync_check() to every device.
-            final scope = (payload.newRecord['scope'] ?? payload.oldRecord['scope'])?.toString();
-            if (scope != null &&
-                (scope.startsWith('user:') || scope.startsWith('notifs:')) &&
-                scope != myUserScope &&
-                scope != myNotifsScope) {
-              return;
-            }
-            schedule(delay: const Duration(seconds: 2));
-          },
-        )
-        .subscribe();
-  }
 
   /// Silent data pushes go to devices registered here (sync.device_tokens) and
   /// the `sync_v2` topic — never to old app installs.
@@ -228,12 +215,11 @@ class SyncCoordinator {
   void dispose() {
     _disposed = true;
     _debounce?.cancel();
+    _poll?.cancel();
     _lifecycle?.dispose();
     for (final s in _subs) {
       s.cancel();
     }
-    final ch = _channel;
-    if (ch != null) unawaited(_client.removeChannel(ch));
   }
 }
 

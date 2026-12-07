@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:ewumate/core/repositories/progress_repository.dart';
 import 'package:ewumate/core/repositories/dashboard_repository.dart';
 import 'package:ewumate/core/utils/error_utils.dart';
+import 'package:ewumate/core/utils/refresh_utils.dart';
 import 'package:ewumate/core/theme/app_colors.dart';
 import 'package:ewumate/core/theme/ewu_theme_extension.dart';
 import 'package:ewumate/core/widgets/glass_kit.dart';
@@ -182,6 +183,9 @@ class _SemesterSummaryScreenState extends ConsumerState<SemesterSummaryScreen>
                 color: colors.primaryCyan,
                 backgroundColor: colors.surfaceNavyBlue,
                 onRefresh: () async {
+                  // Analytics are read locally, so pull server changes first.
+                  await RefreshUtils.syncNow(ref);
+                  if (!mounted) return;
                   ref.invalidate(currentAnalyticsProvider);
                   ref.invalidate(currentProfileFutureProvider);
                   ref.invalidate(currentSemesterMarksProvider);
@@ -248,6 +252,8 @@ class _SemesterSummaryScreenState extends ConsumerState<SemesterSummaryScreen>
                 color: colors.primaryCyan,
                 backgroundColor: colors.surfaceNavyBlue,
                 onRefresh: () async {
+                  await RefreshUtils.syncNow(ref);
+                  if (!mounted) return;
                   ref.invalidate(currentSemesterMarksProvider);
                   await Future.delayed(const Duration(milliseconds: 300));
                 },
@@ -275,6 +281,8 @@ class _SemesterSummaryScreenState extends ConsumerState<SemesterSummaryScreen>
                 color: colors.primaryCyan,
                 backgroundColor: colors.surfaceNavyBlue,
                 onRefresh: () async {
+                  await RefreshUtils.syncNow(ref);
+                  if (!mounted) return;
                   ref.invalidate(allSemesterSummariesProvider);
                   await Future.delayed(const Duration(milliseconds: 300));
                 },

@@ -6,13 +6,15 @@ import 'package:image_picker/image_picker.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../../core/providers/academic_providers.dart';
-import '../../../../core/providers/supabase_provider.dart';
-import '../../../../core/theme/app_colors.dart';
-import '../../../../core/theme/ewu_theme_extension.dart';
-import '../../../../core/utils/course_utils.dart';
-import '../../../../core/widgets/ewumate_app_bar.dart';
-import '../../../../core/widgets/glass_kit.dart';
+import '../../../core/data/data_providers.dart';
+import '../../../core/data/repos/local_first.dart';
+import '../../../core/providers/academic_providers.dart';
+import '../../../core/providers/supabase_provider.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/ewu_theme_extension.dart';
+import '../../../core/utils/course_utils.dart';
+import '../../../core/widgets/ewumate_app_bar.dart';
+import '../../../core/widgets/glass_kit.dart';
 import '../repositories/faculty_assignment_repository.dart';
 import 'faculty_assignment/widgets/faculty_assignment_stepper.dart';
 import 'faculty_assignment/widgets/add_courses_step.dart';
@@ -84,11 +86,16 @@ class _FacultyAssignmentScreenState extends ConsumerState<FacultyAssignmentScree
 
       // 2. Fetch Available Semesters
       try {
-        final semRes = await supabase
-            .from('semesters')
-            .select('title')
-            .order('created_at', ascending: false)
-            .limit(10);
+        final semRes = await LocalFirst(ref.read(appDatabaseProvider)).rows(
+          'semesters',
+          compare: rowOrder('created_at', ascending: false),
+          limit: 10,
+          server: () async => List<Map<String, dynamic>>.from(await supabase
+              .from('semesters')
+              .select('title')
+              .order('created_at', ascending: false)
+              .limit(10)),
+        );
 
         if ((semRes as List).isNotEmpty) {
           final fetchedSems = (semRes as List)
@@ -126,6 +133,7 @@ class _FacultyAssignmentScreenState extends ConsumerState<FacultyAssignmentScree
   Future<void> _loadDataForSemester(String semesterCode, {List<Map<String, dynamic>>? facList}) async {
     final supabase = ref.read(supabaseClientProvider);
     final user = supabase.auth.currentUser;
+    final local = LocalFirst(ref.read(appDatabaseProvider), userId: user?.id);
     final cleanSem = semesterCode.replaceAll(' ', '');
     final safeSem = cleanSem.toLowerCase();
 
@@ -136,11 +144,15 @@ class _FacultyAssignmentScreenState extends ConsumerState<FacultyAssignmentScree
       final possibleCodes = [cleanSem, safeSem, spaceSem, semesterCode];
 
       try {
-        final enrollRes = await supabase
-            .from('enrollments')
-            .select('course_code, section, semester_code')
-            .eq('user_id', user.id)
-            .inFilter('semester_code', possibleCodes);
+        final enrollRes = await local.rows(
+          'enrollments',
+          where: (r) => r['user_id'] == user.id && possibleCodes.contains(r['semester_code']),
+          server: () async => List<Map<String, dynamic>>.from(await supabase
+              .from('enrollments')
+              .select('course_code, section, semester_code')
+              .eq('user_id', user.id)
+              .inFilter('semester_code', possibleCodes)),
+        );
 
         if ((enrollRes as List).isNotEmpty) {
           for (var item in enrollRes) {
@@ -163,12 +175,16 @@ class _FacultyAssignmentScreenState extends ConsumerState<FacultyAssignmentScree
       // Fallback to weekly_grid_cache
       if (enrolled.isEmpty) {
         try {
-          final stateRes = await supabase
-              .from('user_semester_states')
-              .select('weekly_grid_cache')
-              .eq('user_id', user.id)
-              .inFilter('semester_code', possibleCodes)
-              .maybeSingle();
+          final stateRes = await local.row(
+            'user_semester_states',
+            where: (r) => r['user_id'] == user.id && possibleCodes.contains(r['semester_code']),
+            server: () => supabase
+                .from('user_semester_states')
+                .select('weekly_grid_cache')
+                .eq('user_id', user.id)
+                .inFilter('semester_code', possibleCodes)
+                .maybeSingle(),
+          );
 
           final grid = stateRes?['weekly_grid_cache'] as Map<String, dynamic>? ?? {};
           final Set<String> seen = {};
@@ -204,10 +220,14 @@ class _FacultyAssignmentScreenState extends ConsumerState<FacultyAssignmentScree
     // 2. Fetch Course Catalog for selected semester
     final Map<String, List<String>> sectionsMap = {};
     try {
-      final catalogRes = await supabase
-          .from('courses_$safeSem')
-          .select('course_code, section_number')
-          .limit(3000);
+      final catalogRes = await local.rows(
+        'courses_$safeSem',
+        limit: 3000,
+        server: () async => List<Map<String, dynamic>>.from(await supabase
+            .from('courses_$safeSem')
+            .select('course_code, section_number')
+            .limit(3000)),
+      );
 
       for (var row in catalogRes as List) {
         final code = (row['course_code'] ?? row['code'] ?? '').toString().trim().toUpperCase();
@@ -228,11 +248,16 @@ class _FacultyAssignmentScreenState extends ConsumerState<FacultyAssignmentScree
 
     // Master list fallback from course_metadata
     try {
-      final metaRes = await supabase
-          .from('course_metadata')
-          .select('code, name')
-          .order('code', ascending: true)
-          .limit(3000);
+      final metaRes = await local.rows(
+        'course_metadata',
+        compare: rowOrder('code'),
+        limit: 3000,
+        server: () async => List<Map<String, dynamic>>.from(await supabase
+            .from('course_metadata')
+            .select('code, name')
+            .order('code', ascending: true)
+            .limit(3000)),
+      );
 
       final Map<String, String> metaTitles = {};
       for (var row in metaRes as List) {

@@ -132,6 +132,13 @@ class AppDatabase extends _$AppDatabase {
     return r == null ? null : decode(r);
   }
 
+  /// Whether [scope] has completed its first pull on this device. Before that,
+  /// an empty local table may just mean "not downloaded yet".
+  Future<bool> isScopeSynced(String scope) async {
+    final state = await (select(syncScopes)..where((t) => t.scope.equals(scope))).getSingleOrNull();
+    return state?.cursor != null;
+  }
+
   Future<List<Map<String, dynamic>>> getRows(String tbl, {String? semester}) async {
     final q = select(syncedRows)..where((t) => t.tbl.equals(tbl));
     if (semester != null) q.where((t) => t.semester.equals(semester));

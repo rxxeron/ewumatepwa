@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../data/data_providers.dart';
 import '../data/repos/local_writer.dart';
 import '../repositories/active_semester_repository.dart';
 import '../../features/auth/auth_providers.dart';
@@ -152,38 +155,138 @@ class ScreenLocksConfig {
   }
 }
 
+/// Admin screen locks, from the local database (scope `locks`, pulled on app
+/// open and resume like the other admin settings). No Realtime subscription:
+/// a change reaches a device on its next sync instead of instantly.
+///
+/// Until the `locks` scope has completed its first pull (new install, or a
+/// server that does not sync `screen_locks` yet) the table is read from the
+/// server, and again on each resume. The last good read is kept on the device,
+/// so a browser that opens offline before its first sync still enforces the
+/// locks it saw last. After the first pull the local table is the only source,
+/// so an empty table means "no locks" and an admin clearing every lock takes
+/// effect.
 const _screenLocksCacheKey = 'ewumate_screen_locks_cache_v1';
 
-final screenLocksProvider = StreamProvider<ScreenLocksConfig>((ref) async* {
-  SharedPreferences? prefs;
-  try {
-    prefs = await SharedPreferences.getInstance();
-    final cached = prefs.getString(_screenLocksCacheKey);
-    if (cached != null && cached.isNotEmpty) {
-      final decoded = jsonDecode(cached);
-      if (decoded is List) {
-        yield ScreenLocksConfig.fromRows(
-          decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList(),
-        );
+final screenLocksProvider = StreamProvider<ScreenLocksConfig>((ref) {
+  final db = ref.watch(appDatabaseProvider);
+  final controller = StreamController<ScreenLocksConfig>();
+  List<Map<String, dynamic>>? rows;
+  bool? synced;
+  // Last successful server read (or the copy saved from one); kept until a
+  // newer read succeeds.
+  ScreenLocksConfig? direct;
+  // The saved copy has been loaded (or found missing).
+  var cacheLoaded = false;
+  // A fresh server read is wanted (first use, or after a resume).
+  var stale = true;
+  var fetching = false;
+  // Bumped on resume so a server read started before it is redone.
+  var generation = 0;
+
+  Future<void> loadCache() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cached = prefs.getString(_screenLocksCacheKey);
+      if (cached != null && cached.isNotEmpty && direct == null) {
+        final decoded = jsonDecode(cached);
+        if (decoded is List) {
+          direct = ScreenLocksConfig.fromRows(
+            decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList(),
+          );
+        }
+      }
+    } catch (_) {}
+    cacheLoaded = true;
+  }
+
+  Future<void> saveCache(List<Map<String, dynamic>> value) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_screenLocksCacheKey, jsonEncode(value));
+    } catch (_) {}
+  }
+
+  Future<void> emit() async {
+    final r = rows;
+    final s = synced;
+    if (r == null || s == null || controller.isClosed) return;
+    if (r.isNotEmpty || s) {
+      controller.add(ScreenLocksConfig.fromRows(r));
+      // Keep the saved copy current too, so an older build (which reads only
+      // this key) still has the newest locks after a rollback.
+      unawaited(saveCache(r));
+      return;
+    }
+    if (!cacheLoaded) await loadCache();
+    if (stale) {
+      // Enforce the saved locks while the server read runs; a slow or stalled
+      // request must not leave locked screens open.
+      final saved = direct;
+      if (saved != null && !fetching && !controller.isClosed && synced != true && (rows?.isEmpty ?? true)) {
+        controller.add(saved);
+      }
+      // A read is already running: it emits when done, and re-reads if a
+      // resume happened meanwhile.
+      if (fetching) return;
+      fetching = true;
+      try {
+        while (true) {
+          final started = generation;
+          List<Map<String, dynamic>>? result;
+          try {
+            final fresh = await Supabase.instance.client
+                .from('screen_locks')
+                .select('path, locked, message, bypass_users');
+            result = List<Map<String, dynamic>>.from(fresh);
+          } catch (_) {}
+          if (controller.isClosed) return;
+          if (result != null) {
+            direct = ScreenLocksConfig.fromRows(result);
+            await saveCache(result);
+          }
+          // A resume while this read ran: read again so the post-resume state
+          // wins. A failed re-read keeps the last good locks.
+          if (started != generation) continue;
+          // A failed first read is retried on the next change; a failed
+          // refresh keeps the previous locks until the next resume.
+          stale = direct == null;
+          break;
+        }
+      } finally {
+        fetching = false;
       }
     }
-  } catch (_) {}
-
-  // Download latest screen_locks on startup immediately
-  try {
-    final fresh = await Supabase.instance.client.from('screen_locks').select('*');
-    final rows = List<Map<String, dynamic>>.from(fresh);
-    await prefs?.setString(_screenLocksCacheKey, jsonEncode(rows));
-    yield ScreenLocksConfig.fromRows(rows);
-  } catch (_) {}
-
-  // Keep synced in real time and persist updates to device
-  await for (final rows in Supabase.instance.client
-      .from('screen_locks')
-      .stream(primaryKey: ['path'])) {
-    try {
-      await prefs?.setString(_screenLocksCacheKey, jsonEncode(rows));
-    } catch (_) {}
-    yield ScreenLocksConfig.fromRows(rows);
+    // Re-check: the first sync may have finished while the server read ran.
+    if (controller.isClosed || synced == true || (rows?.isNotEmpty ?? false)) return;
+    controller.add(direct ?? const ScreenLocksConfig());
   }
+
+  final rowsSub = db.watchRows('screen_locks').listen((value) {
+    rows = value;
+    emit();
+  }, onError: controller.addError);
+  final scopeSub = (db.select(db.syncScopes)..where((t) => t.scope.equals('locks')))
+      .watchSingleOrNull()
+      .listen((state) {
+    synced = state?.cursor != null;
+    emit();
+  }, onError: controller.addError);
+
+  // Until the locks scope has synced, the server read is the only source, so
+  // refresh it on every resume (the synced path updates through sync itself).
+  final lifecycle = AppLifecycleListener(onResume: () {
+    if (synced == true) return;
+    generation++;
+    stale = true;
+    emit();
+  });
+
+  ref.onDispose(() {
+    lifecycle.dispose();
+    rowsSub.cancel();
+    scopeSub.cancel();
+    controller.close();
+  });
+  return controller.stream;
 });

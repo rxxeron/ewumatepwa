@@ -7,6 +7,30 @@ class LocalQueries {
   final AppDatabase db;
   LocalQueries(this.db);
 
+  /// Rows of a synced [table] from the local database, optionally only those
+  /// matching [where]. Before [scope] has completed its first pull on this
+  /// device (new install), [server] is read instead; after that an empty local
+  /// result is the real answer and no network request is made.
+  Future<List<Map<String, dynamic>>> rowsOrServer(
+    String table, {
+    required String scope,
+    required Future<List<dynamic>> Function() server,
+    bool Function(Map<String, dynamic> row)? where,
+    String? semester,
+  }) async {
+    Future<List<Map<String, dynamic>>> local() async {
+      final rows = await db.getRows(table, semester: semester);
+      return where == null ? rows : rows.where(where).toList();
+    }
+
+    final first = await local();
+    if (first.isNotEmpty) return first;
+    // The first pull may have stored rows between the read above and this check.
+    if (await db.isScopeSynced(scope)) return local();
+    final data = await server();
+    return data.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  }
+
   /// `user_semester_states.weekly_grid_cache` for a semester (any spelling of its code).
   Future<Map<String, dynamic>> weeklyGrid(String userId, String semesterCode) async {
     final sem = normSemester(semesterCode);

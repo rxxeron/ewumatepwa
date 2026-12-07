@@ -13,6 +13,8 @@ import '../../semester_progress/semester_summary_providers.dart';
 import '../../../core/models/grade_scale.dart';
 import '../../../core/utils/error_utils.dart';
 import '../../../core/data/data_providers.dart';
+import '../../../core/data/repos/local_first.dart';
+import '../../../core/data/repos/local_writer.dart';
 import '../../../core/data/sync/scope_catalog.dart';
 import '../../auth/auth_providers.dart';
 import '../../../core/providers/supabase_provider.dart';
@@ -37,11 +39,16 @@ final pendingGradesProvider = FutureProvider<List<Map<String, dynamic>>>((
     final track = isBi ? 'bi_semester' : 'tri_semester';
 
     final client = ref.read(supabaseClientProvider);
-    final activeSemRes = await client
-        .from('active_semester')
-        .select('current_semester_code, next_semester_code, grade_submission_start')
-        .eq('track', track)
-        .maybeSingle();
+    final local = LocalFirst(ref.read(appDatabaseProvider), userId: user.id);
+    final activeSemRes = await local.row(
+      'active_semester',
+      where: (r) => r['track'] == track,
+      server: () => client
+          .from('active_semester')
+          .select('current_semester_code, next_semester_code, grade_submission_start')
+          .eq('track', track)
+          .maybeSingle(),
+    );
 
     final activeCode = activeSemRes?['current_semester_code'] as String?;
     final nextCode = activeSemRes?['next_semester_code'] as String?;
@@ -56,12 +63,16 @@ final pendingGradesProvider = FutureProvider<List<Map<String, dynamic>>>((
     }
 
     // 2. Query ALL enrollments with 'enrolled' status that have no grade
-    final res = await client
-        .from('enrollments')
-        .select('id, course_code, section, semester_code, status, grade')
-        .eq('user_id', user.id)
-        .eq('status', 'enrolled')
-        .isFilter('grade', null);
+    final res = await local.rows(
+      'enrollments',
+      where: (r) => r['user_id'] == user.id && r['status'] == 'enrolled' && r['grade'] == null,
+      server: () async => List<Map<String, dynamic>>.from(await client
+          .from('enrollments')
+          .select('id, course_code, section, semester_code, status, grade')
+          .eq('user_id', user.id)
+          .eq('status', 'enrolled')
+          .isFilter('grade', null)),
+    );
 
     final allData = List<Map<String, dynamic>>.from(res);
 
@@ -137,6 +148,8 @@ class _GradeEntryScreenState extends ConsumerState<GradeEntryScreen> {
     setState(() => _isSaving = true);
 
     try {
+      final outbox = ref.read(outboxProvider);
+      final queuedBefore = await outbox.lastId();
       for (final enrollment in pendingGrades) {
         final eid = enrollment['id'];
         final grade = _selectedGrades[eid];
@@ -145,19 +158,39 @@ class _GradeEntryScreenState extends ConsumerState<GradeEntryScreen> {
         final status = grade == 'W'
             ? 'withdrawn'
             : (grade == 'I' ? 'incomplete' : 'completed');
-        await ref.read(supabaseClientProvider)
-            .from('enrollments')
-            .update({
-              'grade': grade,
-              'grade_points': _getDynamicGradePoint(grade, scale, enrollment['semester_code'] ?? ''),
-              'status': status,
-            })
-            .eq('id', eid);
+        final values = {
+          'grade': grade,
+          'grade_points': _getDynamicGradePoint(grade, scale, enrollment['semester_code'] ?? ''),
+          'status': status,
+        };
+        // Through the outbox: the local row changes at once and the server
+        // update is sent by the sync below (or the next one, if offline).
+        final writer = ref.read(localWriterProvider);
+        if (writer != null) {
+          await writer.update('enrollments', '$eid', values, label: 'Grade entry');
+        } else {
+          await ref.read(supabaseClientProvider).from('enrollments').update(values).eq('id', eid);
+        }
       }
 
       try {
         await ref.read(syncCoordinatorProvider)?.syncNow(force: true).timeout(const Duration(seconds: 10));
       } catch (_) {}
+
+      // The server refused a grade: the outbox has already put the row back,
+      // so stay here and say why. Ops still queued (offline) are not refusals;
+      // they are sent on the next sync.
+      final rejected = await outbox.failedAfter(queuedBefore, tbl: 'enrollments');
+      if (rejected.isNotEmpty) {
+        ref.invalidate(pendingGradesProvider);
+        if (mounted) {
+          final reason = rejected.first.lastError ?? 'The server did not accept the grade.';
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Could not save grades: $reason', style: GoogleFonts.sora())),
+          );
+        }
+        return;
+      }
 
       ref.invalidate(pendingGradesProvider);
       ref.invalidate(requiresGradeEntryProvider);
@@ -213,8 +246,13 @@ class _GradeEntryScreenState extends ConsumerState<GradeEntryScreen> {
       ),
       body: RefreshIndicator(
         onRefresh: () async {
+          // The list is read locally: pull server changes (a grade entered on
+          // another device) first. A failed sync keeps the local list.
+          try {
+            await ref.read(syncCoordinatorProvider)?.syncNow(force: true).timeout(const Duration(seconds: 20));
+          } catch (_) {}
+          if (!mounted) return;
           ref.invalidate(pendingGradesProvider);
-          await Future.delayed(const Duration(milliseconds: 500));
         },
         color: AppColors.primaryCyan,
         backgroundColor: AppColors.surfaceNavyBlue,
