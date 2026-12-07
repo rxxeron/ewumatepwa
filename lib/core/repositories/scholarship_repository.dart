@@ -3,6 +3,8 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/models/scholarship_rule_model.dart';
 import '../providers/supabase_provider.dart';
+import '../data/data_providers.dart';
+import '../data/db/app_database.dart';
 import '../utils/grade_helper.dart';
 
 part 'scholarship_repository.g.dart';
@@ -10,15 +12,23 @@ part 'scholarship_repository.g.dart';
 class ScholarshipRepository {
   final SupabaseClient _supabase;
 
-  ScholarshipRepository(this._supabase);
+  final AppDatabase _db;
+
+  ScholarshipRepository(this._supabase, this._db);
+
+  /// Policies from the local database (scope `reference`); network only before the first sync.
+  Future<List<ScholarshipRule>> _policies() async {
+    var rows = await _db.getRows('scholarship_policies');
+    if (rows.isEmpty) {
+      final response = await _supabase.from('scholarship_policies').select();
+      rows = (response as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    }
+    return rows.map(ScholarshipRule.fromMap).toList();
+  }
 
   Future<ScholarshipRule?> getScholarshipPolicy(String programId, {String? admittedSemester}) async {
     try {
-      final response = await _supabase
-          .from('scholarship_policies')
-          .select();
-      
-      final policies = (response as List).map((e) => ScholarshipRule.fromMap(e)).toList();
+      final policies = await _policies();
       
       // 0. Filter by Admission Cohort (if provided)
       List<ScholarshipRule> cohortMatches = policies;
@@ -66,8 +76,7 @@ class ScholarshipRepository {
 
   Future<List<ScholarshipRule>> getAllPolicies() async {
     try {
-      final response = await _supabase.from('scholarship_policies').select();
-      return (response as List).map((e) => ScholarshipRule.fromMap(e)).toList();
+      return await _policies();
     } catch (e) {
       if (kDebugMode) print('Error fetching scholarship policies: $e');
       return [];
@@ -77,7 +86,7 @@ class ScholarshipRepository {
 
 @riverpod
 ScholarshipRepository scholarshipRepository(Ref ref) {
-  return ScholarshipRepository(ref.watch(supabaseClientProvider));
+  return ScholarshipRepository(ref.watch(supabaseClientProvider), ref.watch(appDatabaseProvider));
 }
 
 @riverpod

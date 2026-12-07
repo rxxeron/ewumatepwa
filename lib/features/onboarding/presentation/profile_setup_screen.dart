@@ -5,6 +5,8 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:image_picker/image_picker.dart';
 import 'dart:typed_data';
+import '../../../core/data/data_providers.dart';
+import '../../../core/data/repos/local_first.dart';
 import '../../../core/services/storage_service.dart';
 import '../onboarding_repository.dart';
 import '../../../core/theme/app_colors.dart';
@@ -40,12 +42,16 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
     if (user == null) return;
     
     try {
-      // Attempt online fetch since handle_new_user trigger already created the profile row
-      final profileData = await Supabase.instance.client
-          .from('profiles')
-          .select()
-          .eq('id', user.id)
-          .maybeSingle();
+      // Local copy first; online read until the user scope has synced (handle_new_user already created the row)
+      final profileData = await LocalFirst(ref.read(appDatabaseProvider), userId: user.id).row(
+        'profiles',
+        where: (r) => r['id'] == user.id,
+        server: () => Supabase.instance.client
+            .from('profiles')
+            .select()
+            .eq('id', user.id)
+            .maybeSingle(),
+      );
 
       if (profileData != null && mounted) {
         setState(() {
