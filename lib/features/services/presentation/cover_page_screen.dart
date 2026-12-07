@@ -18,6 +18,9 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/glass_kit.dart';
 import '../../../core/config/supabase_config.dart';
 import '../../../core/services/telemetry_service.dart';
+import 'package:ewumate/core/data/data_providers.dart';
+import 'package:ewumate/core/data/repos/local_queries.dart';
+import 'package:ewumate/core/data/sync/scope_catalog.dart';
 
 
 class CoverPageScreen extends ConsumerStatefulWidget {
@@ -100,11 +103,12 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
   Future<void> _loadDepartments() async {
     try {
       final supabase = ref.read(supabaseClientProvider);
-      final data = await supabase
-          .from('programs')
-          .select('program_code, name, department_name');
-      
-      final programs = List<Map<String, dynamic>>.from(data as List);
+      final local = LocalQueries(ref.read(appDatabaseProvider));
+      final programs = await local.rowsOrServer(
+        'programs',
+        scope: 'reference',
+        server: () => supabase.from('programs').select('program_code, name, department_name'),
+      );
       
       final Set<String> uniqueDepts = programs
           .map((e) => e['department_name']?.toString() ?? '')
@@ -129,15 +133,21 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
       final currentSem = ref.read(currentSemesterCodeProvider).value;
       if (user != null && currentSem != null) {
         final cleanSem = currentSem.replaceAll(' ', '');
-        final enrollRes = await supabase
-            .from('enrollments')
-            .select('course_code, section, semester_code')
-            .eq('user_id', user.id)
-            .eq('semester_code', cleanSem);
+        final enrollRes = await local.rowsOrServer(
+          'enrollments',
+          scope: ScopeCatalog.userScope(user.id),
+          semester: normSemester(cleanSem),
+          where: (r) => r['user_id'] == user.id,
+          server: () => supabase
+              .from('enrollments')
+              .select('course_code, section, semester_code')
+              .eq('user_id', user.id)
+              .eq('semester_code', cleanSem),
+        );
         
         if (mounted) {
           setState(() {
-            _enrolledCoursesData = List<Map<String, dynamic>>.from(enrollRes as List);
+            _enrolledCoursesData = enrollRes;
           });
         }
       }
@@ -371,11 +381,13 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
           _showTBAAssignDialog(courseCode, section);
         } else {
         // Fallback to metadata if semester-specific record isn't found
-        final metaRes = await supabase
-            .from('course_metadata')
-            .select('name')
-            .eq('code', courseCode)
-            .maybeSingle();
+        final metaRes = (await LocalQueries(ref.read(appDatabaseProvider)).rowsOrServer(
+          'course_metadata',
+          scope: 'reference',
+          where: (r) => r['code'] == courseCode,
+          server: () => supabase.from('course_metadata').select('name').eq('code', courseCode),
+        ))
+            .firstOrNull;
         if (metaRes != null) {
           setState(() => _courseTitle = metaRes['name']?.toString() ?? '');
         }

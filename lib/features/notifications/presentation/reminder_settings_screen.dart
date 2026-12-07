@@ -10,6 +10,9 @@ import '../../../core/providers/supabase_provider.dart';
 import '../../../core/utils/course_utils.dart';
 import 'widgets/reminder_duration_picker_dialog.dart';
 import 'widgets/reminder_schedule_preview_sheet.dart';
+import '../../../core/data/data_providers.dart';
+import '../../../core/data/repos/local_queries.dart';
+import '../../../core/data/sync/scope_catalog.dart';
 
 class ReminderSettingsScreen extends ConsumerStatefulWidget {
   const ReminderSettingsScreen({super.key});
@@ -57,12 +60,13 @@ class _ReminderSettingsScreenState extends ConsumerState<ReminderSettingsScreen>
         try {
           final profile = ref.read(userProfileProvider).value;
           final track = CourseUtils.normalizeTrack(profile?.track);
-          final semRes = await supabase
-              .from('active_semester')
-              .select('current_semester_code')
-              .eq('track', track)
-              .maybeSingle();
-          activeSem = semRes?['current_semester_code']?.toString();
+          final semRows = await LocalQueries(ref.read(appDatabaseProvider)).rowsOrServer(
+            'active_semester',
+            scope: 'meta',
+            where: (r) => r['track'] == track,
+            server: () => supabase.from('active_semester').select('current_semester_code').eq('track', track),
+          );
+          activeSem = semRows.firstOrNull?['current_semester_code']?.toString();
         } catch (e) {
           debugPrint('[ReminderSettings] active_semester fallback error: $e');
         }
@@ -75,14 +79,20 @@ class _ReminderSettingsScreenState extends ConsumerState<ReminderSettingsScreen>
 
       // 1. Check weekly_grid_cache for the active semester ONLY
       try {
-        final stateRes = await supabase
-            .from('user_semester_states')
-            .select('weekly_grid_cache, semester_code')
-            .eq('user_id', user.id)
-            .inFilter('semester_code', possibleCodes)
-            .maybeSingle();
-
-        final grid = stateRes?['weekly_grid_cache'] as Map<String, dynamic>? ?? {};
+        // Local copy (scope user:<uid>); the server only before the first sync.
+        final stateRows = await LocalQueries(ref.read(appDatabaseProvider)).rowsOrServer(
+          'user_semester_states',
+          scope: ScopeCatalog.userScope(user.id),
+          semester: normSemester(cleanSem),
+          where: (r) => r['user_id'] == user.id,
+          server: () => supabase
+              .from('user_semester_states')
+              .select('weekly_grid_cache, semester_code')
+              .eq('user_id', user.id)
+              .inFilter('semester_code', possibleCodes),
+        );
+        final rawGrid = stateRows.firstOrNull?['weekly_grid_cache'];
+        final grid = rawGrid is Map ? Map<String, dynamic>.from(rawGrid) : <String, dynamic>{};
         for (final dayClasses in grid.values) {
           if (dayClasses is List) {
             for (final c in dayClasses) {
@@ -98,11 +108,17 @@ class _ReminderSettingsScreenState extends ConsumerState<ReminderSettingsScreen>
       // 2. If weekly_grid_cache had no courses, check enrollments for active semester ONLY
       if (coursesSet.isEmpty) {
         try {
-          final enrollments = await supabase
-              .from('enrollments')
-              .select('course_code')
-              .eq('user_id', user.id)
-              .inFilter('semester_code', possibleCodes);
+          final enrollments = await LocalQueries(ref.read(appDatabaseProvider)).rowsOrServer(
+            'enrollments',
+            scope: ScopeCatalog.userScope(user.id),
+            semester: normSemester(cleanSem),
+            where: (r) => r['user_id'] == user.id,
+            server: () => supabase
+                .from('enrollments')
+                .select('course_code')
+                .eq('user_id', user.id)
+                .inFilter('semester_code', possibleCodes),
+          );
           for (final row in enrollments) {
             final code = (row['course_code'] ?? '').toString().trim().toUpperCase();
             if (code.isNotEmpty) coursesSet.add(code);

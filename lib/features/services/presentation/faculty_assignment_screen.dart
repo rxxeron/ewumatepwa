@@ -8,6 +8,9 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../core/providers/academic_providers.dart';
 import '../../../../core/providers/supabase_provider.dart';
+import '../../../../core/data/data_providers.dart';
+import '../../../../core/data/repos/local_queries.dart';
+import '../../../../core/data/sync/scope_catalog.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/ewu_theme_extension.dart';
 import '../../../../core/utils/course_utils.dart';
@@ -84,14 +87,16 @@ class _FacultyAssignmentScreenState extends ConsumerState<FacultyAssignmentScree
 
       // 2. Fetch Available Semesters
       try {
-        final semRes = await supabase
-            .from('semesters')
-            .select('title')
-            .order('created_at', ascending: false)
-            .limit(10);
+        final semRes = await LocalQueries(ref.read(appDatabaseProvider)).rowsOrServer(
+          'semesters',
+          scope: 'meta',
+          server: () => supabase.from('semesters').select('title, created_at'),
+        );
+        semRes.sort((a, b) => '${b['created_at']}'.compareTo('${a['created_at']}'));
 
-        if ((semRes as List).isNotEmpty) {
-          final fetchedSems = (semRes as List)
+        if (semRes.isNotEmpty) {
+          final fetchedSems = semRes
+              .take(10)
               .map((e) => e['title']?.toString().replaceAll(' ', '') ?? '')
               .where((s) => s.isNotEmpty)
               .toList();
@@ -136,13 +141,19 @@ class _FacultyAssignmentScreenState extends ConsumerState<FacultyAssignmentScree
       final possibleCodes = [cleanSem, safeSem, spaceSem, semesterCode];
 
       try {
-        final enrollRes = await supabase
-            .from('enrollments')
-            .select('course_code, section, semester_code')
-            .eq('user_id', user.id)
-            .inFilter('semester_code', possibleCodes);
+        final enrollRes = await LocalQueries(ref.read(appDatabaseProvider)).rowsOrServer(
+          'enrollments',
+          scope: ScopeCatalog.userScope(user.id),
+          semester: normSemester(cleanSem),
+          where: (r) => r['user_id'] == user.id,
+          server: () => supabase
+              .from('enrollments')
+              .select('course_code, section, semester_code')
+              .eq('user_id', user.id)
+              .inFilter('semester_code', possibleCodes),
+        );
 
-        if ((enrollRes as List).isNotEmpty) {
+        if (enrollRes.isNotEmpty) {
           for (var item in enrollRes) {
             final cCode = (item['course_code'] ?? '').toString().trim().toUpperCase();
             final secNum = (item['section'] ?? '').toString().trim();
@@ -163,14 +174,19 @@ class _FacultyAssignmentScreenState extends ConsumerState<FacultyAssignmentScree
       // Fallback to weekly_grid_cache
       if (enrolled.isEmpty) {
         try {
-          final stateRes = await supabase
-              .from('user_semester_states')
-              .select('weekly_grid_cache')
-              .eq('user_id', user.id)
-              .inFilter('semester_code', possibleCodes)
-              .maybeSingle();
-
-          final grid = stateRes?['weekly_grid_cache'] as Map<String, dynamic>? ?? {};
+          final stateRows = await LocalQueries(ref.read(appDatabaseProvider)).rowsOrServer(
+            'user_semester_states',
+            scope: ScopeCatalog.userScope(user.id),
+            semester: normSemester(cleanSem),
+            where: (r) => r['user_id'] == user.id,
+            server: () => supabase
+                .from('user_semester_states')
+                .select('weekly_grid_cache')
+                .eq('user_id', user.id)
+                .inFilter('semester_code', possibleCodes),
+          );
+          final rawGrid = stateRows.firstOrNull?['weekly_grid_cache'];
+          final grid = rawGrid is Map ? Map<String, dynamic>.from(rawGrid) : <String, dynamic>{};
           final Set<String> seen = {};
 
           for (final dayClasses in grid.values) {
@@ -228,14 +244,14 @@ class _FacultyAssignmentScreenState extends ConsumerState<FacultyAssignmentScree
 
     // Master list fallback from course_metadata
     try {
-      final metaRes = await supabase
-          .from('course_metadata')
-          .select('code, name')
-          .order('code', ascending: true)
-          .limit(3000);
+      final metaRes = await LocalQueries(ref.read(appDatabaseProvider)).rowsOrServer(
+        'course_metadata',
+        scope: 'reference',
+        server: () => supabase.from('course_metadata').select('code, name').order('code', ascending: true).limit(3000),
+      );
 
       final Map<String, String> metaTitles = {};
-      for (var row in metaRes as List) {
+      for (var row in metaRes) {
         final code = (row['code'] ?? '').toString().trim().toUpperCase();
         final name = (row['name'] ?? '').toString().trim();
         if (code.isNotEmpty && RegExp(r'\d').hasMatch(code)) {

@@ -27,6 +27,8 @@ import 'portal_sync/widgets/portal_sync_syncing_view.dart';
 import 'portal_sync/widgets/portal_sync_complete_view.dart';
 import '../../../core/widgets/onboarding_overlay.dart';
 import '../../../core/constants/onboarding_steps.dart';
+import '../../../core/data/data_providers.dart';
+import '../../../core/data/repos/local_queries.dart';
 
 enum PortalSyncStep {
   startSync, // Step 1: User credentials
@@ -140,11 +142,12 @@ class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen>
 
   Future<void> _loadAvailableSemesters() async {
     try {
-      final res = await Supabase.instance.client
-          .from('semesters')
-          .select('code, title, is_active, portal_semester_id')
-          .order('portal_semester_id', ascending: false);
-      final list = List<Map<String, dynamic>>.from(res as List);
+      final list = await LocalQueries(ref.read(appDatabaseProvider)).rowsOrServer(
+        'semesters',
+        scope: 'meta',
+        server: () => Supabase.instance.client.from('semesters').select('code, title, is_active, portal_semester_id'),
+      );
+      list.sort((a, b) => ((b['portal_semester_id'] as num?) ?? 0).compareTo((a['portal_semester_id'] as num?) ?? 0));
       if (mounted && list.isNotEmpty) {
         setState(() {
           _availableSemesters = list;

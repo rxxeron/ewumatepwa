@@ -42,12 +42,7 @@ class DashboardRepository {
     }
   }
 
-  Future<bool> _userScopeSynced(String userId) async {
-    final state = await (_db.select(_db.syncScopes)
-          ..where((t) => t.scope.equals(ScopeCatalog.userScope(userId))))
-        .getSingleOrNull();
-    return state?.cursor != null;
-  }
+  Future<bool> _userScopeSynced(String userId) => _db.isScopeSynced(ScopeCatalog.userScope(userId));
 
   Future<SemesterAnalytics?> getAnalytics(String userId, String semesterCode) async {
     final row = await _row('semester_analytics', userId, semesterCode);

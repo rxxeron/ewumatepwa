@@ -16,6 +16,7 @@ import '../../../core/data/data_providers.dart';
 import '../../../core/data/sync/scope_catalog.dart';
 import '../../auth/auth_providers.dart';
 import '../../../core/providers/supabase_provider.dart';
+import '../../../core/data/repos/local_queries.dart';
 
 // Provides the list of enrollments needing grades (filtered by blocking logic)
 final pendingGradesProvider = FutureProvider<List<Map<String, dynamic>>>((
@@ -37,11 +38,17 @@ final pendingGradesProvider = FutureProvider<List<Map<String, dynamic>>>((
     final track = isBi ? 'bi_semester' : 'tri_semester';
 
     final client = ref.read(supabaseClientProvider);
-    final activeSemRes = await client
-        .from('active_semester')
-        .select('current_semester_code, next_semester_code, grade_submission_start')
-        .eq('track', track)
-        .maybeSingle();
+    final local = LocalQueries(ref.read(appDatabaseProvider));
+    final activeSemRes = (await local.rowsOrServer(
+      'active_semester',
+      scope: 'meta',
+      where: (r) => r['track'] == track,
+      server: () => client
+          .from('active_semester')
+          .select('current_semester_code, next_semester_code, grade_submission_start')
+          .eq('track', track),
+    ))
+        .firstOrNull;
 
     final activeCode = activeSemRes?['current_semester_code'] as String?;
     final nextCode = activeSemRes?['next_semester_code'] as String?;
@@ -56,14 +63,17 @@ final pendingGradesProvider = FutureProvider<List<Map<String, dynamic>>>((
     }
 
     // 2. Query ALL enrollments with 'enrolled' status that have no grade
-    final res = await client
-        .from('enrollments')
-        .select('id, course_code, section, semester_code, status, grade')
-        .eq('user_id', user.id)
-        .eq('status', 'enrolled')
-        .isFilter('grade', null);
-
-    final allData = List<Map<String, dynamic>>.from(res);
+    final allData = await local.rowsOrServer(
+      'enrollments',
+      scope: ScopeCatalog.userScope(user.id),
+      where: (r) => r['user_id'] == user.id && r['status'] == 'enrolled' && r['grade'] == null,
+      server: () => client
+          .from('enrollments')
+          .select('id, course_code, section, semester_code, status, grade')
+          .eq('user_id', user.id)
+          .eq('status', 'enrolled')
+          .isFilter('grade', null),
+    );
 
     // 3. Filter: Only show those that are actually blocking
     // - Past courses (Phase 1)

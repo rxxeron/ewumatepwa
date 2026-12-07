@@ -14,15 +14,21 @@ class ScheduleRepository {
   ScheduleRepository(this._supabase, this._db);
 
   /// The user's enrollments in a semester, from the local database (scope
-  /// `user:<uid>`); network only when nothing is stored locally yet.
+  /// `user:<uid>`). The server is read only before that scope's first pull
+  /// (new install); after it, an empty local result is the real answer.
   Future<List<Enrollment>> getEnrollments(
     String userId,
     String semesterCode,
   ) async {
-    var rows = (await _db.getRows('enrollments', semester: normSemester(semesterCode)))
-        .where((r) => r['user_id'] == userId)
-        .toList();
-    if (rows.isEmpty) {
+    Future<List<Map<String, dynamic>>> local() async =>
+        (await _db.getRows('enrollments', semester: normSemester(semesterCode)))
+            .where((r) => r['user_id'] == userId)
+            .toList();
+    var rows = await local();
+    if (rows.isEmpty && await _db.isScopeSynced(ScopeCatalog.userScope(userId))) {
+      // The first sync may have stored rows between the read above and this check.
+      rows = await local();
+    } else if (rows.isEmpty) {
       final response = await _supabase
           .from('enrollments')
           .select()
