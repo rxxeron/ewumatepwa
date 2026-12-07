@@ -98,6 +98,12 @@ class ScopeCatalog {
     ScopeTable('course_metadata', pk: ['code']),
   ];
 
+  /// Admin screen locks. Own scope, so a device that has never pulled it does so
+  /// on its next sync, and a server without it fails only this scope.
+  static const lockTables = <ScopeTable>[
+    ScopeTable('screen_locks', pk: ['path'], style: PullStyle.full),
+  ];
+
   static const facultyTables = <ScopeTable>[
     ScopeTable('faculty_master'),
     ScopeTable('faculty_office_hours'),
@@ -124,6 +130,8 @@ class ScopeCatalog {
         return metaTables;
       case 'reference':
         return referenceTables;
+      case 'locks':
+        return lockTables;
       case 'faculty':
         return facultyTables;
       case 'reviews':

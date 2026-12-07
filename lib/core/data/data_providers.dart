@@ -77,7 +77,7 @@ Future<Map<String, dynamic>> readSyncFlags(AppDatabase db) async {
 }
 
 /// Wires every "something may have changed" trigger to one debounced sync:
-/// first frame, app resume, network back, Realtime on sync.versions, FCM data
+/// first frame, app resume, network back, FCM data
 /// message, pull-to-refresh / local writes (via [SyncSignals]).
 class SyncCoordinator {
   final Ref _ref;
@@ -87,7 +87,6 @@ class SyncCoordinator {
 
   final _subs = <StreamSubscription<dynamic>>[];
   AppLifecycleListener? _lifecycle;
-  RealtimeChannel? _channel;
   Timer? _debounce;
   DateTime? _lastAutoScheduleAt;
   bool _pendingForce = false;
@@ -110,7 +109,6 @@ class SyncCoordinator {
       schedule(delay: Duration.zero);
       final flags = await readSyncFlags(_db);
       if (_disposed || flags['enabled'] == false) return;
-      if (flags['realtime'] != false) _subscribeRealtime();
       if (flags['push'] != false) unawaited(_registerPush());
     });
   }
@@ -125,7 +123,7 @@ class SyncCoordinator {
     schedule();
   }
 
-  /// Debounced: bursts of triggers (Realtime fan-out, typing) become one sync.
+  /// Debounced: bursts of triggers (pushes, typing) become one sync.
   void schedule({bool force = false, Duration delay = const Duration(milliseconds: 600)}) {
     if (_disposed) return;
     _pendingForce |= force;
@@ -139,31 +137,6 @@ class SyncCoordinator {
   }
 
   Future<SyncReport> syncNow({bool force = false}) => _engine.sync(force: force);
-
-  void _subscribeRealtime() {
-    final myUid = _engine.userId;
-    final myUserScope = 'user:$myUid';
-    final myNotifsScope = 'notifs:$myUid';
-    _channel = _client
-        .channel('sync-versions')
-        .onPostgresChanges(
-          event: PostgresChangeEvent.all,
-          schema: 'sync',
-          table: 'versions',
-          callback: (payload) {
-            // Ignore other users' private scope bumps so we don't fan-out sync_check() to every device.
-            final scope = (payload.newRecord['scope'] ?? payload.oldRecord['scope'])?.toString();
-            if (scope != null &&
-                (scope.startsWith('user:') || scope.startsWith('notifs:')) &&
-                scope != myUserScope &&
-                scope != myNotifsScope) {
-              return;
-            }
-            schedule(delay: const Duration(seconds: 2));
-          },
-        )
-        .subscribe();
-  }
 
   /// Silent data pushes go to devices registered here (sync.device_tokens) and
   /// the `sync_v2` topic — never to old app installs.
@@ -232,8 +205,6 @@ class SyncCoordinator {
     for (final s in _subs) {
       s.cancel();
     }
-    final ch = _channel;
-    if (ch != null) unawaited(_client.removeChannel(ch));
   }
 }
 

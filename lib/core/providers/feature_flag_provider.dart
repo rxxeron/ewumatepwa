@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../data/data_providers.dart';
 import '../data/repos/local_writer.dart';
 import '../repositories/active_semester_repository.dart';
 import '../../features/auth/auth_providers.dart';
@@ -152,38 +154,67 @@ class ScreenLocksConfig {
   }
 }
 
-const _screenLocksCacheKey = 'ewumate_screen_locks_cache_v1';
+/// Admin screen locks, from the local database (scope `locks`, pulled on app
+/// open and resume like the other admin settings). No Realtime subscription:
+/// a change reaches a device on its next sync instead of instantly.
+///
+/// Until the `locks` scope has completed its first pull (new install, or a
+/// server that does not sync `screen_locks` yet) the table is read once from the
+/// server. After that the local table is the only source, so an empty table
+/// means "no locks" and an admin clearing every lock takes effect.
+final screenLocksProvider = StreamProvider<ScreenLocksConfig>((ref) {
+  final db = ref.watch(appDatabaseProvider);
+  final controller = StreamController<ScreenLocksConfig>();
+  List<Map<String, dynamic>>? rows;
+  bool? synced;
+  ScreenLocksConfig? direct;
+  var fetching = false;
 
-final screenLocksProvider = StreamProvider<ScreenLocksConfig>((ref) async* {
-  SharedPreferences? prefs;
-  try {
-    prefs = await SharedPreferences.getInstance();
-    final cached = prefs.getString(_screenLocksCacheKey);
-    if (cached != null && cached.isNotEmpty) {
-      final decoded = jsonDecode(cached);
-      if (decoded is List) {
-        yield ScreenLocksConfig.fromRows(
-          decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList(),
-        );
-      }
+  Future<void> emit() async {
+    final r = rows;
+    final s = synced;
+    if (r == null || s == null || controller.isClosed) return;
+    if (r.isNotEmpty || s) {
+      controller.add(ScreenLocksConfig.fromRows(r));
+      return;
     }
-  } catch (_) {}
-
-  // Download latest screen_locks on startup immediately
-  try {
-    final fresh = await Supabase.instance.client.from('screen_locks').select('*');
-    final rows = List<Map<String, dynamic>>.from(fresh);
-    await prefs?.setString(_screenLocksCacheKey, jsonEncode(rows));
-    yield ScreenLocksConfig.fromRows(rows);
-  } catch (_) {}
-
-  // Keep synced in real time and persist updates to device
-  await for (final rows in Supabase.instance.client
-      .from('screen_locks')
-      .stream(primaryKey: ['path'])) {
-    try {
-      await prefs?.setString(_screenLocksCacheKey, jsonEncode(rows));
-    } catch (_) {}
-    yield ScreenLocksConfig.fromRows(rows);
+    if (direct == null && !fetching) {
+      fetching = true;
+      try {
+        final fresh = await Supabase.instance.client.from('screen_locks').select('path, locked, message, bypass_users');
+        direct = ScreenLocksConfig.fromRows(List<Map<String, dynamic>>.from(fresh));
+      } catch (_) {}
+      fetching = false;
+    }
+    // Re-check: the first sync may have finished while the server read ran.
+    if (controller.isClosed || synced == true || (rows?.isNotEmpty ?? false)) return;
+    controller.add(direct ?? const ScreenLocksConfig());
   }
+
+  final rowsSub = db.watchRows('screen_locks').listen((value) {
+    rows = value;
+    emit();
+  }, onError: controller.addError);
+  final scopeSub = (db.select(db.syncScopes)..where((t) => t.scope.equals('locks')))
+      .watchSingleOrNull()
+      .listen((state) {
+    synced = state?.cursor != null;
+    emit();
+  }, onError: controller.addError);
+
+  // Until the locks scope has synced, the server read is the only source, so
+  // refresh it on every resume (the synced path updates through sync itself).
+  final lifecycle = AppLifecycleListener(onResume: () {
+    if (synced == true) return;
+    direct = null;
+    emit();
+  });
+
+  ref.onDispose(() {
+    lifecycle.dispose();
+    rowsSub.cancel();
+    scopeSub.cancel();
+    controller.close();
+  });
+  return controller.stream;
 });
