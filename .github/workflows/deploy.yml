@@ -31,14 +31,11 @@ jobs:
       - name: Create .env file from secret
         run: echo "${{ secrets.ENV_FILE_CONTENT }}" > .env
 
-      - name: Copy .env to assets for flutter_dotenv web support
-        run: cp .env assets/.env
-
       - name: Install dependencies
         run: flutter pub get
 
       - name: Build Web App
-        run: flutter build web --base-href / --release
+        run: flutter build web --base-href / --release --dart-define-from-file=.env
 
       - name: Copy 404.html for SPA routing
         run: cp build/web/index.html build/web/404.html

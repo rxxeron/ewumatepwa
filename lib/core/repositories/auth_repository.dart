@@ -5,8 +5,8 @@ import '../providers/supabase_provider.dart';
 import '../services/cache_service.dart';
 import '../data/data_providers.dart';
 import '../models/profile.dart';
+import '../config/supabase_config.dart';
 import 'package:google_sign_in/google_sign_in.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 part 'auth_repository.g.dart';
 
@@ -138,7 +138,7 @@ class AuthRepository {
 
     final googleSignIn = GoogleSignIn.instance;
     await googleSignIn.initialize(
-      serverClientId: dotenv.env['GOOGLE_WEB_CLIENT_ID'],
+      serverClientId: AppConfig.getGoogleWebClientId,
     );
 
     // Force the account picker
