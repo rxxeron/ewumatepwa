@@ -19,10 +19,10 @@ Thank you for contributing to **EWUmate Progressive Web App (PWA)**! This platfo
 
 ```bash
 # Run in Chrome with CanvasKit rendering
-flutter run -d chrome
+flutter run -d chrome --dart-define-from-file=.env
 
 # Build for production
-flutter build web --release --base-href "/"
+flutter build web --release --base-href "/" --dart-define-from-file=.env
 ```
 
 ---

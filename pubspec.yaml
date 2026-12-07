@@ -41,7 +41,6 @@ dependencies:
   riverpod_annotation: ^4.0.7
   go_router: ^18.1.3
   shared_preferences: ^2.5.6
-  flutter_dotenv: ^6.0.0
   json_annotation: ^4.9.0
   firebase_core: ^5.1.0
   firebase_messaging: ^17.0.1
@@ -107,7 +106,6 @@ flutter:
   uses-material-design: true
 
   assets:
-    - .env
     - assets/icon/
     - assets/images/
     - assets/lottie/

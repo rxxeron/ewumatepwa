@@ -1,51 +1,46 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+/// Build-time configuration.
+///
+/// Values come from `--dart-define-from-file=.env` (or `--dart-define=KEY=value`)
+/// at build time and are compiled in. Only keys read here end up in the app.
+/// The `.env` file itself is no longer bundled as an asset, so nothing else in
+/// it ships to devices or to the web build.
 class AppConfig {
-  static String _env(String key) {
-    try {
-      if (dotenv.isInitialized) {
-        return dotenv.maybeGet(key) ?? '';
-      }
-    } catch (_) {}
-    return '';
-  }
+  static const String _supabaseUrl = String.fromEnvironment('SUPABASE_URL');
+  static const String _supabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
+  static const String _azureFunctionUrl = String.fromEnvironment('AZURE_FUNCTION_URL');
+  static const String _googleWebClientId = String.fromEnvironment('GOOGLE_WEB_CLIENT_ID');
+  static const String _posthogApiKey = String.fromEnvironment('POSTHOG_API_KEY');
+  static const String _posthogHost = String.fromEnvironment('POSTHOG_HOST');
 
-  static String get getSupabaseUrl => _env('SUPABASE_URL');
-  static String get getSupabaseAnonKey => _env('SUPABASE_ANON_KEY');
-  static String get getAzureFunctionUrl {
-    final val = _env('AZURE_FUNCTION_URL');
-    return val.isNotEmpty ? val : 'https://ewumate-api-flex.azurewebsites.net';
-  }
-  static String get getGoogleWebClientId {
-    final val = _env('GOOGLE_WEB_CLIENT_ID');
-    return val.isNotEmpty ? val : '561956344734-ulqeqls9u4h1hmpec41l9lufk336a9ga.apps.googleusercontent.com';
-  }
-  static String get getPosthogApiKey {
-    final val = _env('POSTHOG_API_KEY');
-    return val.isNotEmpty ? val : 'phc_yyBXNRaiyqLStVyYB5xh69TpSZQL6R2YveZXNH4ntAiy';
-  }
-  static String get getPosthogHost {
-    final val = _env('POSTHOG_HOST');
-    return val.isNotEmpty ? val : 'https://us.i.posthog.com';
-  }
+  static String get getSupabaseUrl => _supabaseUrl;
+
+  static String get getSupabaseAnonKey => _supabaseAnonKey;
+
+  static String get getAzureFunctionUrl =>
+      _azureFunctionUrl.isNotEmpty ? _azureFunctionUrl : 'https://ewumate-api-flex.azurewebsites.net';
+
+  static String get getGoogleWebClientId => _googleWebClientId.isNotEmpty
+      ? _googleWebClientId
+      : '561956344734-ulqeqls9u4h1hmpec41l9lufk336a9ga.apps.googleusercontent.com';
+
+  static String get getPosthogApiKey =>
+      _posthogApiKey.isNotEmpty ? _posthogApiKey : 'phc_yyBXNRaiyqLStVyYB5xh69TpSZQL6R2YveZXNH4ntAiy';
+
+  static String get getPosthogHost => _posthogHost.isNotEmpty ? _posthogHost : 'https://us.i.posthog.com';
 }
 
 class SupabaseConfig {
   static Future<void> initialize() async {
-    try {
-      await dotenv.load(fileName: ".env");
-    } catch (e) {
-      if (kDebugMode) debugPrint('[SupabaseConfig] .env load notice: $e');
-    }
-
     final url = AppConfig.getSupabaseUrl;
     final anonKey = AppConfig.getSupabaseAnonKey;
 
     if (url.isEmpty || anonKey.isEmpty) {
       if (kDebugMode) {
-        debugPrint('[SupabaseConfig] Warning: SUPABASE_URL or SUPABASE_ANON_KEY is empty in .env');
+        debugPrint('[SupabaseConfig] SUPABASE_URL or SUPABASE_ANON_KEY is empty. '
+            'Build with --dart-define-from-file=.env');
       }
     }
 

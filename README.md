@@ -916,7 +916,7 @@ To eliminate white flashes during standalone iOS startup, `index.html` embeds de
 To produce the optimized production web bundle, execute:
 
 ```bash
-flutter build web --release --base-href "/"
+flutter build web --release --base-href "/" --dart-define-from-file=.env
 ```
 
 #### CanvasKit vs. HTML Renderer Analysis
@@ -947,5 +947,5 @@ Because the web client runs in a sandboxed origin (`https://app.ewumate.pro.bd`)
      Access-Control-Allow-Credentials: true
      ```
 3. **Environment Security:**
-   - Client variables (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `AZURE_FUNCTION_URL`) are read from `.env` via `flutter_dotenv`.
+   - Client variables (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `AZURE_FUNCTION_URL`) are compiled in at build time from `.env` with `--dart-define-from-file=.env` (the file itself is not bundled).
    - No administrative secret keys (e.g., Supabase `service_role` key) reside in the web bundle. All privileged operations execute inside Supabase Edge Functions or Azure Functions behind Row Level Security (RLS).
