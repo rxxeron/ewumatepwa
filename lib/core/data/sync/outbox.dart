@@ -214,13 +214,15 @@ class Outbox {
     return row.read(c) ?? 0;
   }
 
-  /// Rejected ops on [tbl] queued after op [afterId].
-  Future<List<OutboxEntry>> failedAfter(int afterId, {String? tbl}) => (db.select(db.outboxEntries)
-        ..where((t) =>
-            t.id.isBiggerThanValue(afterId) &
-            t.status.equals('failed') &
-            (tbl == null ? const Constant(true) : t.tbl.equals(tbl))))
-      .get();
+  /// Rejected ops on [tbl] queued after op [afterId], optionally only for [rowIds].
+  Future<List<OutboxEntry>> failedAfter(int afterId, {String? tbl, Iterable<String>? rowIds}) =>
+      (db.select(db.outboxEntries)
+            ..where((t) =>
+                t.id.isBiggerThanValue(afterId) &
+                t.status.equals('failed') &
+                (tbl == null ? const Constant(true) : t.tbl.equals(tbl)) &
+                (rowIds == null ? const Constant(true) : t.rowId.isIn(rowIds))))
+          .get();
 
   Future<void> dismissFailed(int id) => (db.delete(db.outboxEntries)..where((t) => t.id.equals(id))).go();
 

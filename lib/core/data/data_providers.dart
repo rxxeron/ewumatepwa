@@ -120,10 +120,13 @@ class SyncCoordinator {
 
   static const pollInterval = Duration(minutes: 3);
 
-  void _onPoll() {
+  Future<void> _onPoll() async {
     final visible = WidgetsBinding.instance.lifecycleState;
     if (visible != null && visible != AppLifecycleState.resumed) return;
     if (_lastAutoScheduleAt != null && DateTime.now().difference(_lastAutoScheduleAt!) < const Duration(minutes: 2)) return;
+    // The server kill switch (app_config sync_v2.enabled) stops the poll too.
+    final flags = await readSyncFlags(_db);
+    if (_disposed || flags['enabled'] == false) return;
     schedule();
   }
 

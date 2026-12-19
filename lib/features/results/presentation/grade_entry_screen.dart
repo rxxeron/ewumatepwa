@@ -180,7 +180,11 @@ class _GradeEntryScreenState extends ConsumerState<GradeEntryScreen> {
       // The server refused a grade: the outbox has already put the row back,
       // so stay here and say why. Ops still queued (offline) are not refusals;
       // they are sent on the next sync.
-      final rejected = await outbox.failedAfter(queuedBefore, tbl: 'enrollments');
+      final rejected = await outbox.failedAfter(
+        queuedBefore,
+        tbl: 'enrollments',
+        rowIds: [for (final e in pendingGrades) '${e['id']}'],
+      );
       if (rejected.isNotEmpty) {
         ref.invalidate(pendingGradesProvider);
         if (mounted) {

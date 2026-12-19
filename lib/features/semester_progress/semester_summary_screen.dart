@@ -308,6 +308,8 @@ class _SemesterSummaryScreenState extends ConsumerState<SemesterSummaryScreen>
                 color: colors.primaryCyan,
                 backgroundColor: colors.surfaceNavyBlue,
                 onRefresh: () async {
+                  await RefreshUtils.syncNow(ref);
+                  if (!mounted) return;
                   ref.invalidate(awardedScholarshipProvider);
                   ref.invalidate(userScholarshipPolicyProvider);
                   await Future.delayed(const Duration(milliseconds: 300));

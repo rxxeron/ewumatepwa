@@ -200,11 +200,18 @@ final screenLocksProvider = StreamProvider<ScreenLocksConfig>((ref) {
     cacheLoaded = true;
   }
 
-  Future<void> saveCache(List<Map<String, dynamic>> value) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_screenLocksCacheKey, jsonEncode(value));
-    } catch (_) {}
+  // Saves run one at a time, in order. A server read ([fromServer]) is dropped
+  // once synced local rows are the source, so a read started before the first
+  // sync cannot overwrite the newer synced copy.
+  Future<void> saveChain = Future.value();
+  Future<void> saveCache(List<Map<String, dynamic>> value, {bool fromServer = false}) {
+    return saveChain = saveChain.then((_) async {
+      if (fromServer && (synced == true || (rows?.isNotEmpty ?? false))) return;
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_screenLocksCacheKey, jsonEncode(value));
+      } catch (_) {}
+    });
   }
 
   Future<void> emit() async {
@@ -243,7 +250,7 @@ final screenLocksProvider = StreamProvider<ScreenLocksConfig>((ref) {
           if (controller.isClosed) return;
           if (result != null) {
             direct = ScreenLocksConfig.fromRows(result);
-            await saveCache(result);
+            await saveCache(result, fromServer: true);
           }
           // A resume while this read ran: read again so the post-resume state
           // wins. A failed re-read keeps the last good locks.
