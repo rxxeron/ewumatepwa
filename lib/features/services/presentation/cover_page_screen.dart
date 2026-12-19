@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -20,6 +21,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/glass_kit.dart';
 import '../../../core/config/supabase_config.dart';
 import '../../../core/services/telemetry_service.dart';
+import 'cover_members_card.dart';
 
 
 class CoverPageScreen extends ConsumerStatefulWidget {
@@ -68,7 +70,10 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
   
   List<Map<String, dynamic>> _enrolledCoursesData = [];
   
-  final List<Map<String, String>> _additionalStudents = [];
+  final List<CoverMember> _members = [];
+
+  // Goes up when autofill changes the course fields, so they show the new text.
+  int _courseFill = 0;
   
   List<Map<String, dynamic>> _programData = [];
   bool _isLoadingPrograms = true;
@@ -160,55 +165,60 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
     }
   }
 
-  void _onProgramChanged(String code, bool isPrimary, [int? index]) {
+  void _onProgramChanged(String code, [CoverMember? member]) {
     final program = _programData.firstWhere(
       (p) => p['program_code']?.toString().toUpperCase() == code.toUpperCase(),
       orElse: () => {},
     );
-    
-    if (program.isNotEmpty) {
-      final degree = program['name']?.toString() ?? code; // Fallback to code if name missing
-      final dept = program['department_name']?.toString() ?? '';
-      final formattedDept = (dept.isNotEmpty && !dept.startsWith('Department of')) 
-          ? 'Department of $dept' 
-          : dept;
-      
-      setState(() {
-        if (isPrimary) {
-          _primaryProgram = degree;
-          _primaryDept = formattedDept;
-          // Sync header dept with student's dept by default
-          if (formattedDept.isNotEmpty) {
-            _headerDept = formattedDept;
-          }
-        } else if (index != null) {
-          _additionalStudents[index]['program'] = degree;
-          _additionalStudents[index]['dept'] = formattedDept;
-        }
-      });
-    }
-  }
+    if (program.isEmpty) return;
 
-  void _addStudent() {
-    if (_additionalStudents.length < 3) {
-      setState(() {
-        _additionalStudents.add({'name': '', 'id': '', 'program': '', 'dept': ''});
-      });
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Maximum 4 students allowed in a group.')),
-      );
-    }
-  }
+    final degree = program['name']?.toString() ?? code; // Fallback to code if name missing
+    final dept = program['department_name']?.toString() ?? '';
+    final formattedDept =
+        (dept.isNotEmpty && !dept.startsWith('Department of')) ? 'Department of $dept' : dept;
 
-  void _removeStudent(int index) {
     setState(() {
-      _additionalStudents.removeAt(index);
+      if (member != null) {
+        member.program = degree;
+        member.dept = formattedDept;
+      } else {
+        _primaryProgram = degree;
+        _primaryDept = formattedDept;
+        // Sync header dept with student's dept by default
+        if (formattedDept.isNotEmpty) {
+          _headerDept = formattedDept;
+        }
+      }
     });
   }
 
+  /// Most groups share a program, so a new member starts with the lead's.
+  void _addMember() {
+    if (_members.length >= maxCoverMembers) return;
+    setState(() => _members.add(CoverMember(program: _primaryProgram, dept: _primaryDept)));
+  }
+
+  void _onTemplateChanged(String template) {
+    setState(() => _selectedTemplate = template);
+    while (_members.length < minCoverMembers(template)) {
+      _addMember();
+    }
+  }
+
+  void _showProblem(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(message, style: GoogleFonts.sora()),
+        backgroundColor: Colors.redAccent,
+      ));
+  }
+
   Future<void> _generatePDF(Map<String, dynamic> userProfile, String semester) async {
-    if (!_formKey.currentState!.validate()) return;
+    if (!_formKey.currentState!.validate()) {
+      _showProblem('Please check the fields marked in red.');
+      return;
+    }
     _formKey.currentState!.save();
 
     final primaryStudent = {
@@ -218,13 +228,14 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
       'dept': _primaryDept,
     };
 
-    List<Map<String, String>> allStudents = [primaryStudent, ..._additionalStudents];
+    final isGroup = groupCoverTemplates.contains(_selectedTemplate);
+    final allStudents = [primaryStudent, if (isGroup) ..._members.map((m) => m.toJson())];
 
     final payload = {
       "template": _selectedTemplate,
       "semester": semester,
       "topic": _topic, // Send exactly what the user entered
-      "group_no": _groupNo,
+      "group_no": isGroup ? _groupNo : '',
       "lab_no": _labNo,
       "header_dept": _headerDept,
       "course_title": _courseTitle,
@@ -232,7 +243,7 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
       "section": _section,
       "teacher_name": _teacherName,
       "designation": _designation,
-      "teacher_dept": _headerDept, // Use the full header dept which includes "Department of"
+      "teacher_dept": _teacherDept.isEmpty ? _headerDept : _teacherDept,
       "allocation_date": _allocationDate,
       "submission_date": _submissionDate.isEmpty ? DateTime.now().toString().split(' ')[0] : _submissionDate,
       "students": allStudents,
@@ -260,6 +271,7 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
         ),
       );
 
+      final messenger = ScaffoldMessenger.of(context);
       final baseUrl = AppConfig.getAzureFunctionUrl;
       http.Response? response;
       String? networkError;
@@ -276,6 +288,8 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
           ).timeout(const Duration(seconds: 25));
           networkError = null;
           break;
+        } on TimeoutException catch (_) {
+          networkError = 'The PDF service took too long to answer. Please try again.';
         } on SocketException catch (_) {
           networkError = 'Unable to reach the PDF service. Please verify your internet connection or DNS and try again.';
           if (attempt == 0) {
@@ -292,6 +306,7 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
       if (networkError != null) {
         throw networkError;
       }
+      messenger.hideCurrentSnackBar();
 
       if (response != null && response.statusCode == 200) {
         final bytes = response.bodyBytes;
@@ -325,17 +340,15 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
           await OpenFilex.open(filePath);
         }
       } else {
-        throw 'Server returned error: ${response?.body ?? "Unknown error"}';
+        final status = response?.statusCode;
+        throw status == 401
+            ? 'Your sign-in has expired. Please sign in again.'
+            : 'The PDF service could not make this cover page (error $status). Please try again later.';
       }
     } catch (e, st) {
       TelemetryService.recordError(e, st, context: 'cover_page_pdf');
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error: $e', style: GoogleFonts.sora()),
-            backgroundColor: Colors.redAccent,
-          ),
-        );
+        _showProblem(e is String ? e : 'Could not open the cover page. Please try again.');
       }
     } finally {
       if (mounted) {
@@ -362,6 +375,7 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
             .maybeSingle(),
       );
 
+        if (!mounted) return;
         setState(() {
           _courseTitle = res?['course_name']?.toString() ?? '';
           _teacherName = res?['faculty_full_name']?.toString() ?? '';
@@ -379,25 +393,28 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
           }
         });
 
+        // The semester's list may not have the title yet.
+        if (_courseTitle.isEmpty) {
+          final metaRes = await local.row(
+            'course_metadata',
+            where: (r) => r['code'] == courseCode,
+            server: () => supabase
+                .from('course_metadata')
+                .select('name')
+                .eq('code', courseCode)
+                .maybeSingle(),
+          );
+          final title = metaRes?['name']?.toString() ?? '';
+          if (!mounted) return;
+          if (title.isNotEmpty) setState(() => _courseTitle = title);
+        }
+        if (mounted) setState(() => _courseFill++);
+
         // Prompt student to update faculty if marked as TBA or empty
         final currentTeacher = _teacherName.trim().toUpperCase();
         if (currentTeacher.isEmpty || currentTeacher == 'TBA' || currentTeacher == 'NONE') {
           _showTBAAssignDialog(courseCode, section);
-        } else {
-        // Fallback to metadata if semester-specific record isn't found
-        final metaRes = await local.row(
-          'course_metadata',
-          where: (r) => r['code'] == courseCode,
-          server: () => supabase
-              .from('course_metadata')
-              .select('name')
-              .eq('code', courseCode)
-              .maybeSingle(),
-        );
-        if (metaRes != null) {
-          setState(() => _courseTitle = metaRes['name']?.toString() ?? '');
         }
-      }
     } catch (e) {
       debugPrint('Error fetching semester course details: $e');
     }
@@ -604,7 +621,7 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
           child: Text('Error: $e', style: GoogleFonts.sora(color: Colors.redAccent)),
         ),
         data: (profile) {
-          if (!_profileInitialized && profile != null && _programData.isNotEmpty) {
+          if (!_profileInitialized && profile != null && !_isLoadingPrograms) {
             _primaryName = profile.fullName ?? '';
             _primaryId = profile.studentId ?? '';
             
@@ -667,8 +684,11 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
 
           return Form(
             key: _formKey,
-            child: ListView(
+            child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
+              // Not a lazy list: that drops the text of fields scrolled out of view.
+              child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 // Section 1: Template & Semester
                 GlassContainer(
@@ -698,12 +718,7 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
                             child: Text(t['label']!, style: GoogleFonts.sora(), overflow: TextOverflow.ellipsis),
                           )).toList(),
                           onChanged: (v) {
-                            setState(() {
-                              _selectedTemplate = v!;
-                              if (_selectedTemplate != 'group_project' && _selectedTemplate != 'term_paper') {
-                                _additionalStudents.clear();
-                              }
-                            });
+                            if (v != null) _onTemplateChanged(v);
                           },
                         ),
                       ),
@@ -741,7 +756,9 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
                             labelText: 'Topic / Project Title',
                             prefixIcon: const Icon(Icons.title_rounded, color: AppColors.primaryCyan, size: 20),
                           ),
-                          onSaved: (v) => _topic = v ?? '',
+                          initialValue: _topic,
+                          onChanged: (v) => _topic = v,
+                          validator: coverText,
                         ),
                       ],
                       if (['lab_report', 'physics_lab'].contains(_selectedTemplate)) ...[
@@ -753,7 +770,8 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
                               child: TextFormField(
                                 style: GoogleFonts.sora(color: Colors.white, fontSize: 14),
                                 decoration: _inputDecoration(labelText: 'Exp. No'),
-                                onSaved: (v) => _labNo = v ?? '',
+                                initialValue: _labNo,
+                                onChanged: (v) => _labNo = v,
                               ),
                             ),
                             const SizedBox(width: 10),
@@ -762,13 +780,15 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
                               child: TextFormField(
                                 style: GoogleFonts.sora(color: Colors.white, fontSize: 14),
                                 decoration: _inputDecoration(labelText: 'Experiment Name'),
-                                onSaved: (v) => _topic = v ?? '',
+                                initialValue: _topic,
+                                onChanged: (v) => _topic = v,
+                                validator: coverText,
                               ),
                             ),
                           ],
                         ),
                       ],
-                      if (['mps_assignment', 'physics_lab', 'group_project', 'term_paper'].contains(_selectedTemplate)) ...[
+                      if (groupCoverTemplates.contains(_selectedTemplate)) ...[
                         const SizedBox(height: 14),
                         TextFormField(
                           style: GoogleFonts.sora(color: Colors.white, fontSize: 14),
@@ -776,7 +796,8 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
                             labelText: 'Group Number',
                             prefixIcon: const Icon(Icons.group_work_rounded, color: AppColors.primaryCyan, size: 20),
                           ),
-                          onSaved: (v) => _groupNo = v ?? '',
+                          initialValue: _groupNo,
+                          onChanged: (v) => _groupNo = v,
                         ),
                       ],
                       if (_isLoadingDepts)
@@ -789,6 +810,7 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
                         Theme(
                           data: Theme.of(context).copyWith(canvasColor: AppColors.surfaceNavyBlue),
                           child: DropdownButtonFormField<String>(
+                            key: ValueKey('header_dept_$_headerDept'),
                             isExpanded: true,
                             decoration: _inputDecoration(
                               labelText: 'Faculty Department (Header)',
@@ -803,10 +825,7 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
                             )).toList(),
                             onChanged: (v) {
                               if (v != null) {
-                                setState(() {
-                                  _headerDept = v;
-                                  _teacherDept = v;
-                                });
+                                setState(() => _headerDept = v);
                               }
                             },
                           ),
@@ -836,21 +855,22 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
                             return Column(
                               children: [
                                 TextFormField(
-                                  key: ValueKey('student_name_$_primaryName'),
+                                  key: ValueKey('student_name_$_profileInitialized'),
                                   style: GoogleFonts.sora(color: Colors.white, fontSize: 14),
                                   decoration: _inputDecoration(labelText: 'Full Name'),
                                   initialValue: _primaryName,
                                   onChanged: (v) => _primaryName = v,
                                   onSaved: (v) => _primaryName = v ?? '',
-                                  validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+                                  validator: (v) => coverText(v, required: true),
                                 ),
                                 const SizedBox(height: 12),
                                 TextFormField(
-                                  key: ValueKey('student_id_$_primaryId'),
+                                  key: ValueKey('student_id_$_profileInitialized'),
                                   style: GoogleFonts.sora(color: Colors.white, fontSize: 14),
                                   decoration: _inputDecoration(labelText: 'Student ID'),
                                   initialValue: _primaryId,
                                   onChanged: (v) => _primaryId = v,
+                                  validator: (v) => coverText(v, required: true),
                                 ),
                               ],
                             );
@@ -860,23 +880,24 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
                               Expanded(
                                 flex: 2,
                                 child: TextFormField(
-                                  key: ValueKey('student_name_$_primaryName'),
+                                  key: ValueKey('student_name_$_profileInitialized'),
                                   style: GoogleFonts.sora(color: Colors.white, fontSize: 14),
                                   decoration: _inputDecoration(labelText: 'Full Name'),
                                   initialValue: _primaryName,
                                   onChanged: (v) => _primaryName = v,
                                   onSaved: (v) => _primaryName = v ?? '',
-                                  validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+                                  validator: (v) => coverText(v, required: true),
                                 ),
                               ),
                               const SizedBox(width: 10),
                               Expanded(
                                 child: TextFormField(
-                                  key: ValueKey('student_id_$_primaryId'),
+                                  key: ValueKey('student_id_$_profileInitialized'),
                                   style: GoogleFonts.sora(color: Colors.white, fontSize: 14),
                                   decoration: _inputDecoration(labelText: 'Student ID'),
                                   initialValue: _primaryId,
                                   onChanged: (v) => _primaryId = v,
+                                  validator: (v) => coverText(v, required: true),
                                 ),
                               ),
                             ],
@@ -903,7 +924,9 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
                                     value: p['program_code'].toString(),
                                     child: Text(p['program_code'].toString(), style: GoogleFonts.sora(), overflow: TextOverflow.ellipsis),
                                   )).toList(),
-                                  onChanged: (v) => _onProgramChanged(v!, true),
+                                  onChanged: (v) {
+                                    if (v != null) _onProgramChanged(v);
+                                  },
                                 ),
                               );
 
@@ -958,7 +981,9 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
                             value: d,
                             child: Text(d, style: GoogleFonts.sora(fontSize: 12), overflow: TextOverflow.ellipsis),
                           )).toList(),
-                          onChanged: (v) => setState(() => _primaryDept = v!),
+                          onChanged: (v) {
+                            if (v != null) setState(() => _primaryDept = v);
+                          },
                         ),
                       ),
                     ],
@@ -966,145 +991,18 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
                 ),
 
                 // Section 3: Additional Group Members (if applicable)
-                if (_selectedTemplate == 'group_project' || _selectedTemplate == 'term_paper') ...[
+                if (groupCoverTemplates.contains(_selectedTemplate)) ...[
                   const SizedBox(height: 16),
-                  GlassContainer(
-                    borderRadius: 18,
-                    padding: const EdgeInsets.all(18),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _buildSectionHeader(
-                          icon: Icons.group_add_rounded,
-                          title: 'Group Members',
-                          subtitle: 'Add up to 3 additional students',
-                          trailing: Container(
-                            decoration: BoxDecoration(
-                              color: AppColors.primaryCyan.withValues(alpha: 0.15),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: IconButton(
-                              icon: const Icon(Icons.add_rounded, color: AppColors.primaryCyan, size: 20),
-                              onPressed: _addStudent,
-                              tooltip: 'Add Member',
-                              constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                              padding: EdgeInsets.zero,
-                            ),
-                          ),
-                        ),
-                        if (_additionalStudents.isEmpty)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 8),
-                            child: Center(
-                              child: Text(
-                                'No extra members added. Click + to add member.',
-                                style: GoogleFonts.sora(color: AppColors.secondaryText, fontSize: 12),
-                              ),
-                            ),
-                          ),
-                        ...List.generate(_additionalStudents.length, (index) {
-                          return Container(
-                            margin: const EdgeInsets.only(bottom: 12),
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.03),
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Text(
-                                      'Member ${index + 2}',
-                                      style: GoogleFonts.sora(
-                                        color: AppColors.primaryCyan,
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 13,
-                                      ),
-                                    ),
-                                    IconButton(
-                                      icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 18),
-                                      onPressed: () => _removeStudent(index),
-                                      constraints: const BoxConstraints(),
-                                      padding: EdgeInsets.zero,
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 10),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: TextFormField(
-                                        style: GoogleFonts.sora(color: Colors.white, fontSize: 13),
-                                        decoration: _inputDecoration(labelText: 'Name'),
-                                        onChanged: (v) => _additionalStudents[index]['name'] = v,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: TextFormField(
-                                        style: GoogleFonts.sora(color: Colors.white, fontSize: 13),
-                                        decoration: _inputDecoration(labelText: 'ID'),
-                                        onChanged: (v) => _additionalStudents[index]['id'] = v,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 10),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Theme(
-                                        data: Theme.of(context).copyWith(canvasColor: AppColors.surfaceNavyBlue),
-                                        child: DropdownButtonFormField<String>(
-                                          decoration: _inputDecoration(labelText: 'Program'),
-                                          dropdownColor: AppColors.surfaceNavyBlue,
-                                          style: GoogleFonts.sora(color: Colors.white, fontSize: 12),
-                                          items: _programData.map((p) => DropdownMenuItem(
-                                            value: p['program_code'].toString(),
-                                            child: Text(p['program_code'].toString(), style: GoogleFonts.sora()),
-                                          )).toList(),
-                                          onChanged: (v) => _onProgramChanged(v!, false, index),
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: TextFormField(
-                                        key: ValueKey('member_${index}_degree_${_additionalStudents[index]['program']}'),
-                                        style: GoogleFonts.sora(color: Colors.white70, fontSize: 12),
-                                        decoration: _inputDecoration(labelText: 'Degree'),
-                                        initialValue: _additionalStudents[index]['program'],
-                                        readOnly: true,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 10),
-                                Theme(
-                                  data: Theme.of(context).copyWith(canvasColor: AppColors.surfaceNavyBlue),
-                                  child: DropdownButtonFormField<String>(
-                                    key: ValueKey('member_${index}_dept_${_additionalStudents[index]['dept']}'),
-                                    decoration: _inputDecoration(labelText: 'Department'),
-                                    dropdownColor: AppColors.surfaceNavyBlue,
-                                    style: GoogleFonts.sora(color: Colors.white, fontSize: 12),
-                                    initialValue: _departments.contains(_additionalStudents[index]['dept']) ? _additionalStudents[index]['dept'] : null,
-                                    items: _departments.map((d) => DropdownMenuItem(
-                                      value: d,
-                                      child: Text(d, style: GoogleFonts.sora(fontSize: 12)),
-                                    )).toList(),
-                                    onChanged: (v) => setState(() => _additionalStudents[index]['dept'] = v!),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        }),
-                      ],
-                    ),
+                  CoverMembersCard(
+                    members: _members,
+                    minMembers: minCoverMembers(_selectedTemplate),
+                    programs: _programData,
+                    departments: _departments,
+                    decoration: _inputDecoration,
+                    onAdd: _addMember,
+                    onRemove: (m) => setState(() => _members.remove(m)),
+                    onProgram: (m, code) => _onProgramChanged(code, m),
+                    onDept: (m, dept) => setState(() => m.dept = dept),
                   ),
                 ],
                 const SizedBox(height: 16),
@@ -1129,7 +1027,7 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
                               alignment: Alignment.centerRight,
                               children: [
                                 TextFormField(
-                                  key: ValueKey('course_code_field_$_courseCode'),
+                                  key: ValueKey('course_code_$_courseFill'),
                                   style: GoogleFonts.sora(color: Colors.white, fontSize: 14),
                                   decoration: _inputDecoration(
                                     labelText: 'Course Code',
@@ -1153,6 +1051,7 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
                                           setState(() {
                                             _courseCode = course['course_code'].toString();
                                             _section = course['section']?.toString() ?? '';
+                                            _courseFill++;
                                           });
                                           _fetchFacultyDetails(_courseCode, _section, semesterCode);
                                         },
@@ -1176,7 +1075,7 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
                             child: TextFormField(
                               style: GoogleFonts.sora(color: Colors.white, fontSize: 14),
                               decoration: _inputDecoration(labelText: 'Section'),
-                              key: ValueKey('section_$_section'),
+                              key: ValueKey('section_$_courseFill'),
                               initialValue: _section,
                               onChanged: (v) => _section = v,
                               onSaved: (v) => _section = v ?? '',
@@ -1186,7 +1085,7 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
                       ),
                       const SizedBox(height: 14),
                       TextFormField(
-                        key: ValueKey('title_$_courseTitle'),
+                        key: ValueKey('title_$_courseFill'),
                         style: GoogleFonts.sora(color: Colors.white, fontSize: 14),
                         decoration: _inputDecoration(
                           labelText: 'Course Title',
@@ -1195,13 +1094,14 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
                         initialValue: _courseTitle,
                         onChanged: (v) => _courseTitle = v,
                         onSaved: (v) => _courseTitle = v ?? '',
+                        validator: coverText,
                       ),
                       const SizedBox(height: 14),
                       LayoutBuilder(
                         builder: (context, constraints) {
                           final isNarrow = constraints.maxWidth < 360;
                           final teacherField = TextFormField(
-                            key: ValueKey('teacher_$_teacherName'),
+                            key: ValueKey('teacher_$_courseFill'),
                             style: GoogleFonts.sora(color: Colors.white, fontSize: 14),
                             decoration: _inputDecoration(
                               labelText: 'Instructor Name',
@@ -1210,6 +1110,7 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
                             initialValue: _teacherName,
                             onChanged: (v) => _teacherName = v,
                             onSaved: (v) => _teacherName = v ?? '',
+                            validator: coverText,
                           );
 
                           final designationDropdown = Theme(
@@ -1254,7 +1155,7 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
                       Theme(
                         data: Theme.of(context).copyWith(canvasColor: AppColors.surfaceNavyBlue),
                         child: DropdownButtonFormField<String>(
-                          key: ValueKey('dept_$_teacherDept'),
+                          key: ValueKey('dept_${_teacherDept.isEmpty ? _headerDept : _teacherDept}'),
                           isExpanded: true,
                           decoration: _inputDecoration(
                             labelText: 'Instructor Department',
@@ -1262,19 +1163,16 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
                           ),
                           dropdownColor: AppColors.surfaceNavyBlue,
                           style: GoogleFonts.sora(color: Colors.white, fontSize: 12),
-                          initialValue: _departments.any((d) => d.toLowerCase().contains(_teacherDept.toLowerCase())) 
-                            ? _departments.firstWhere((d) => d.toLowerCase().contains(_teacherDept.toLowerCase())) 
-                            : null,
+                          initialValue: _departments.contains(_teacherDept.isEmpty ? _headerDept : _teacherDept)
+                              ? (_teacherDept.isEmpty ? _headerDept : _teacherDept)
+                              : null,
                           items: _departments.map((d) => DropdownMenuItem(
                             value: d,
                             child: Text(d, style: GoogleFonts.sora(fontSize: 12), overflow: TextOverflow.ellipsis),
                           )).toList(),
                           onChanged: (v) {
                             if (v != null) {
-                              setState(() {
-                                 _headerDept = v;
-                                 _teacherDept = v;
-                              });
+                              setState(() => _teacherDept = v);
                             }
                           },
                         ),
@@ -1456,6 +1354,7 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
                   ),
                 ),
               ],
+              ),
             ),
           );
         },
