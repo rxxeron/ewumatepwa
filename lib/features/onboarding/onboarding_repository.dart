@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/utils/course_utils.dart';
 import '../../core/data/data_providers.dart';
+import '../../core/data/repos/local_first.dart';
 import '../../core/data/sync/scope_catalog.dart';
 import '../../core/data/sync/sync_signals.dart';
 
@@ -15,6 +16,10 @@ class OnboardingRepository {
   final Ref _ref;
 
   OnboardingRepository(this._client, this._ref);
+
+  /// Reference data (programs, semesters, catalog) and the profile's track are
+  /// read locally once synced; the onboarding writes below stay online-only.
+  LocalFirst get _local => LocalFirst(_ref.read(appDatabaseProvider), userId: _client.auth.currentUser?.id);
 
   /// Onboarding writes go straight to the server (online-only flow). Copy the
   /// fresh profile row into the local database right away so the launch gate —
@@ -40,9 +45,11 @@ class OnboardingRepository {
   Future<List<Map<String, dynamic>>> fetchDepartments() async {
     // In our live database schema, the programs logic has slightly shifted.
     // Fetch unique departments mapping to explicit tracks from the new tables.
-    final data = await _client
-        .from('programs')
-        .select('department_name, track, program_code, name');
+    final data = await _local.rows(
+      'programs',
+      server: () async =>
+          List<Map<String, dynamic>>.from(await _client.from('programs').select('department_name, track, program_code, name')),
+    );
 
     // Group them uniquely into old shape
     final departments = <String, Map<String, dynamic>>{};
@@ -67,9 +74,10 @@ class OnboardingRepository {
   }
 
   Future<List<String>> fetchSemesters() async {
-    final data = await _client
-        .from('semesters')
-        .select('code');
+    final data = await _local.rows(
+      'semesters',
+      server: () async => List<Map<String, dynamic>>.from(await _client.from('semesters').select('code')),
+    );
     
     var list = data.map((e) => e['code'] as String).where((s) => !s.contains('_')).toList();
 
@@ -185,21 +193,21 @@ class OnboardingRepository {
     if (user == null) return {'track': null, 'current_semester_code': null};
 
     // 1. Get the user's track from their profile
-    final profile = await _client
-        .from('profiles')
-        .select('semester_type, track')
-        .eq('id', user.id)
-        .maybeSingle();
+    final profile = await _local.row(
+      'profiles',
+      where: (r) => r['id'] == user.id,
+      server: () => _client.from('profiles').select('semester_type, track').eq('id', user.id).maybeSingle(),
+    );
     
     final rawTrack = profile?['track'] ?? profile?['semester_type'];
     final track = CourseUtils.normalizeTrack(rawTrack?.toString());
 
     // 2. Get the active semester configuration for that track
-    final activeSem = await _client
-        .from('active_semester')
-        .select('current_semester_code')
-        .eq('track', track)
-        .maybeSingle();
+    final activeSem = await _local.row(
+      'active_semester',
+      where: (r) => r['track'] == track,
+      server: () => _client.from('active_semester').select('current_semester_code').eq('track', track).maybeSingle(),
+    );
 
     return {
       'track': track,
@@ -208,10 +216,12 @@ class OnboardingRepository {
   }
 
   Future<List<String>> getAllSemesters({required String semesterType}) async {
-    final data = await _client
-        .from('semesters')
-        .select('code')
-        .order('created_at', ascending: true);
+    final data = await _local.rows(
+      'semesters',
+      compare: rowOrder('created_at'),
+      server: () async =>
+          List<Map<String, dynamic>>.from(await _client.from('semesters').select('code').order('created_at', ascending: true)),
+    );
     var list = data.map((e) => e['code'] as String).toList();
 
     // Filter out duplicates that contain underscores (e.g. summer_2025)
@@ -276,12 +286,12 @@ class OnboardingRepository {
   }
 
   Future<Map<String, dynamic>> fetchUserProfile() async {
-    final user = _client.auth.currentUser;
-    final data = await _client
-        .from('profiles')
-        .select()
-        .eq('id', user!.id)
-        .maybeSingle();
+    final uid = _client.auth.currentUser!.id;
+    final data = await _local.row(
+      'profiles',
+      where: (r) => r['id'] == uid,
+      server: () => _client.from('profiles').select().eq('id', uid).maybeSingle(),
+    );
     return data ?? {};
   }
 
@@ -374,13 +384,23 @@ class OnboardingRepository {
         return fetchCourseCatalog(semester: semester, isCurrent: false, searchQuery: searchQuery);
       }
     } else {
-      var query = _client
-          .from('course_metadata')
-          .select('code, name, credit_val');
-      if (searchQuery.isNotEmpty) {
-        query = query.or('code.ilike.%$searchQuery%,name.ilike.%$searchQuery%');
-      }
-      final data = await query;
+      final q = searchQuery.toLowerCase();
+      final data = await _local.rows(
+        'course_metadata',
+        where: searchQuery.isEmpty
+            ? null
+            : (r) =>
+                '${r['code'] ?? ''}'.toLowerCase().contains(q) || '${r['name'] ?? ''}'.toLowerCase().contains(q),
+        server: () async {
+          var query = _client
+              .from('course_metadata')
+              .select('code, name, credit_val');
+          if (searchQuery.isNotEmpty) {
+            query = query.or('code.ilike.%$searchQuery%,name.ilike.%$searchQuery%');
+          }
+          return List<Map<String, dynamic>>.from(await query);
+        },
+      );
       return (data as List)
           .map<Map<String, dynamic>>(
             (e) => {
@@ -436,9 +456,10 @@ class OnboardingRepository {
     }
 
     // Fetch metadata to get accurate credits
-    final metadata = await _client
-        .from('course_metadata')
-        .select('code, credit_val');
+    final metadata = await _local.rows(
+      'course_metadata',
+      server: () async => List<Map<String, dynamic>>.from(await _client.from('course_metadata').select('code, credit_val')),
+    );
     final Map<String, double> creditsMap = {
       for (var m in (metadata as List))
         (m['code'] as String): (m['credit_val'] as num).toDouble(),

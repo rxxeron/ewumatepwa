@@ -24,13 +24,13 @@ class ActiveSemesterRepository {
   }
 
   Future<List<Map<String, dynamic>>> getAllSemesters({bool forceRefresh = false}) async {
-    final local = await _db.getRows('semesters');
-    if (local.isNotEmpty) {
-      local.sort((a, b) => '${b['created_at']}'.compareTo('${a['created_at']}'));
-      return local;
-    }
-    final response = await _supabase.from('semesters').select('title').order('created_at', ascending: false);
-    return List<Map<String, dynamic>>.from(response);
+    final rows = await LocalQueries(_db).rowsOrServer(
+      'semesters',
+      scope: 'meta',
+      server: () => _supabase.from('semesters').select('title, created_at'),
+    );
+    rows.sort((a, b) => '${b['created_at']}'.compareTo('${a['created_at']}'));
+    return rows;
   }
 }
 

@@ -13,6 +13,8 @@ import 'package:ewumate/core/providers/academic_providers.dart';
 import 'package:ewumate/core/repositories/auth_repository.dart';
 import 'package:ewumate/core/repositories/profile_repository.dart';
 import 'package:ewumate/core/providers/supabase_provider.dart';
+import 'package:ewumate/core/data/data_providers.dart';
+import 'package:ewumate/core/data/repos/local_first.dart';
 import 'package:ewumate/core/utils/course_utils.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/glass_kit.dart';
@@ -100,9 +102,12 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
   Future<void> _loadDepartments() async {
     try {
       final supabase = ref.read(supabaseClientProvider);
-      final data = await supabase
-          .from('programs')
-          .select('program_code, name, department_name');
+      final data = await LocalFirst(ref.read(appDatabaseProvider)).rows(
+        'programs',
+        server: () async => List<Map<String, dynamic>>.from(await supabase
+            .from('programs')
+            .select('program_code, name, department_name')),
+      );
       
       final programs = List<Map<String, dynamic>>.from(data as List);
       
@@ -129,11 +134,15 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
       final currentSem = ref.read(currentSemesterCodeProvider).value;
       if (user != null && currentSem != null) {
         final cleanSem = currentSem.replaceAll(' ', '');
-        final enrollRes = await supabase
-            .from('enrollments')
-            .select('course_code, section, semester_code')
-            .eq('user_id', user.id)
-            .eq('semester_code', cleanSem);
+        final enrollRes = await LocalFirst(ref.read(appDatabaseProvider), userId: user.id).rows(
+          'enrollments',
+          where: (r) => r['user_id'] == user.id && r['semester_code'] == cleanSem,
+          server: () async => List<Map<String, dynamic>>.from(await supabase
+              .from('enrollments')
+              .select('course_code, section, semester_code')
+              .eq('user_id', user.id)
+              .eq('semester_code', cleanSem)),
+        );
         
         if (mounted) {
           setState(() {
@@ -338,15 +347,20 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
   Future<void> _fetchFacultyDetails(String courseCode, String section, String semesterCode) async {
     try {
       final supabase = ref.read(supabaseClientProvider);
+      final local = LocalFirst(ref.read(appDatabaseProvider));
       final tableName = 'courses_${semesterCode.toLowerCase()}';
       
-      final res = await supabase
-          .from(tableName)
-          .select('course_name, faculty_full_name, faculty_designation, dedicated_department')
-          .eq('course_code', courseCode)
-          .eq('section_number', section)
-          .limit(1)
-          .maybeSingle();
+      final res = await local.row(
+        tableName,
+        where: (r) => r['course_code'] == courseCode && '${r['section_number']}' == section,
+        server: () => supabase
+            .from(tableName)
+            .select('course_name, faculty_full_name, faculty_designation, dedicated_department')
+            .eq('course_code', courseCode)
+            .eq('section_number', section)
+            .limit(1)
+            .maybeSingle(),
+      );
 
         setState(() {
           _courseTitle = res?['course_name']?.toString() ?? '';
@@ -371,11 +385,15 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
           _showTBAAssignDialog(courseCode, section);
         } else {
         // Fallback to metadata if semester-specific record isn't found
-        final metaRes = await supabase
-            .from('course_metadata')
-            .select('name')
-            .eq('code', courseCode)
-            .maybeSingle();
+        final metaRes = await local.row(
+          'course_metadata',
+          where: (r) => r['code'] == courseCode,
+          server: () => supabase
+              .from('course_metadata')
+              .select('name')
+              .eq('code', courseCode)
+              .maybeSingle(),
+        );
         if (metaRes != null) {
           setState(() => _courseTitle = metaRes['name']?.toString() ?? '');
         }

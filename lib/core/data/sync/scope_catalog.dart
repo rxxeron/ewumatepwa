@@ -98,6 +98,12 @@ class ScopeCatalog {
     ScopeTable('course_metadata', pk: ['code']),
   ];
 
+  /// Admin screen locks. Own scope, so a device that has never pulled it does so
+  /// on its next sync, and a server without it fails only this scope.
+  static const lockTables = <ScopeTable>[
+    ScopeTable('screen_locks', pk: ['path'], style: PullStyle.full),
+  ];
+
   static const facultyTables = <ScopeTable>[
     ScopeTable('faculty_master'),
     ScopeTable('faculty_office_hours'),
@@ -124,6 +130,8 @@ class ScopeCatalog {
         return metaTables;
       case 'reference':
         return referenceTables;
+      case 'locks':
+        return lockTables;
       case 'faculty':
         return facultyTables;
       case 'reviews':
@@ -147,6 +155,22 @@ class ScopeCatalog {
     final s = row['semester_code'] ?? row['semester'];
     if (s is String && s.isNotEmpty) return normSemester(s);
     return null;
+  }
+
+  /// Scope that keeps local table [localTable] (`my_faculty_reviews` for the user's own
+  /// reviews), or null when the table is not synced. User tables need [userId].
+  static String? scopeOf(String localTable, {String? userId}) {
+    bool kept(List<ScopeTable> tables) => tables.any((t) => t.local == localTable);
+    if (kept(userTables)) return userId == null ? null : userScope(userId);
+    if (kept(notifTables)) return userId == null ? null : notifsScope(userId);
+    if (kept(metaTables)) return 'meta';
+    if (kept(referenceTables)) return 'reference';
+    if (kept(lockTables)) return 'locks';
+    if (kept(facultyTables)) return 'faculty';
+    if (kept(reviewTables)) return 'reviews';
+    final m = RegExp(r'^(courses|calendar)_([a-z]+\d{4})(?:_phrm_llb)?$').firstMatch(localTable);
+    if (m == null) return null;
+    return m.group(1) == 'courses' ? coursesScope(m.group(2)!) : calendarScope(m.group(2)!);
   }
 
   /// Local table name for a server table within a scope (only differs for own reviews).

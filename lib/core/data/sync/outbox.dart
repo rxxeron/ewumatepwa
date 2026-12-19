@@ -206,6 +206,24 @@ class Outbox {
   Future<int> pendingCount() async =>
       (await (db.select(db.outboxEntries)..where((t) => t.status.equals('pending'))).get()).length;
 
+  /// Id of the newest queued op (0 when the queue is empty). Pair with
+  /// [failedAfter] to see whether ops queued after this point were rejected.
+  Future<int> lastId() async {
+    final c = db.outboxEntries.id.max();
+    final row = await (db.selectOnly(db.outboxEntries)..addColumns([c])).getSingle();
+    return row.read(c) ?? 0;
+  }
+
+  /// Rejected ops on [tbl] queued after op [afterId], optionally only for [rowIds].
+  Future<List<OutboxEntry>> failedAfter(int afterId, {String? tbl, Iterable<String>? rowIds}) =>
+      (db.select(db.outboxEntries)
+            ..where((t) =>
+                t.id.isBiggerThanValue(afterId) &
+                t.status.equals('failed') &
+                (tbl == null ? const Constant(true) : t.tbl.equals(tbl)) &
+                (rowIds == null ? const Constant(true) : t.rowId.isIn(rowIds))))
+          .get();
+
   Future<void> dismissFailed(int id) => (db.delete(db.outboxEntries)..where((t) => t.id.equals(id))).go();
 
   /// Send pending ops oldest-first. Stops at the first transient failure so order is kept.

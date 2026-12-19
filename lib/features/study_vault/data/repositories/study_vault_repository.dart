@@ -5,17 +5,21 @@ import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/data/data_providers.dart';
+import '../../../../core/data/db/app_database.dart';
+import '../../../../core/data/repos/local_first.dart';
 import '../../../../core/services/telemetry_service.dart';
 import '../models/study_material.dart';
 
 final studyVaultRepositoryProvider = Provider<StudyVaultRepository>((ref) {
-  return StudyVaultRepository(Supabase.instance.client);
+  return StudyVaultRepository(Supabase.instance.client, ref.watch(appDatabaseProvider));
 });
 
 class StudyVaultRepository {
   final SupabaseClient _supabase;
+  final AppDatabase _db;
 
-  StudyVaultRepository(this._supabase);
+  StudyVaultRepository(this._supabase, this._db);
 
   Future<List<StudyMaterial>> getMaterials({
     String? facultyInitial,
@@ -166,11 +170,15 @@ class StudyVaultRepository {
     String? sameCourseCode;
     try {
       if (normalizedCourseCode != null) {
-        final courseRes = await _supabase
-            .from('course_metadata')
-            .select('equivalent_code, same_course')
-            .eq('code', normalizedCourseCode)
-            .maybeSingle();
+        final courseRes = await LocalFirst(_db).row(
+          'course_metadata',
+          where: (r) => r['code'] == normalizedCourseCode,
+          server: () => _supabase
+              .from('course_metadata')
+              .select('equivalent_code, same_course')
+              .eq('code', normalizedCourseCode)
+              .maybeSingle(),
+        );
         if (courseRes != null) {
           sameCourseCode = (courseRes['equivalent_code'] ?? courseRes['same_course']) as String?;
         }

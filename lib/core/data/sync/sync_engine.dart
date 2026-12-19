@@ -72,6 +72,7 @@ class SyncEngine {
         ScopeCatalog.userScope(userId),
         ScopeCatalog.notifsScope(userId),
         'reference',
+        'locks',
         'faculty',
         'reviews',
       ];

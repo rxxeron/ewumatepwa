@@ -3,126 +3,59 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:ewumate/core/models/semester_analytics.dart';
 import 'package:ewumate/core/models/user_semester_state.dart';
-import 'package:ewumate/core/providers/supabase_provider.dart';
+import 'package:ewumate/core/data/data_providers.dart';
+import 'package:ewumate/core/data/db/app_database.dart';
+import 'package:ewumate/core/data/sync/scope_catalog.dart';
 import 'package:ewumate/core/repositories/auth_repository.dart';
-import 'package:ewumate/core/services/cache_service.dart';
 import 'package:ewumate/core/utils/course_utils.dart';
 
 part 'dashboard_repository.g.dart';
 
+/// Semester analytics and state of the signed-in user, read from the local
+/// database (scope `user:<uid>`). Both tables are derived on the server and
+/// arrive with the next sync after the user's own changes.
 class DashboardRepository {
-  final SupabaseClient _supabase;
-  final CacheService _cache;
-  static const _bgRefetchCooldown = Duration(minutes: 5);
-  final Map<String, DateTime> _lastFetched = {};
+  final AppDatabase _db;
 
-  DashboardRepository(this._supabase, this._cache);
+  DashboardRepository(this._db);
 
-  bool _shouldBackgroundRefetch(String key) {
-    final last = _lastFetched[key];
-    if (last == null) return true;
-    return DateTime.now().difference(last) >= _bgRefetchCooldown;
+  Future<Map<String, dynamic>?> _row(String table, String userId, String semesterCode) async {
+    final rows = await _db.getRows(table, semester: normSemester(semesterCode));
+    final local = rows.where((r) => r['user_id'] == userId).firstOrNull;
+    if (local != null) return local;
+    if (await _userScopeSynced(userId)) {
+      // The first sync may have stored the row between the read above and this check.
+      final again = await _db.getRows(table, semester: normSemester(semesterCode));
+      return again.where((r) => r['user_id'] == userId).firstOrNull;
+    }
+    // New install: the user scope has not completed its first pull yet, so read
+    // the row from the server once. After that, a missing local row is real.
+    // A failed read is rethrown so the screen shows its error state instead of
+    // zeros that look like real figures.
+    return Supabase.instance.client
+        .from(table)
+        .select()
+        .eq('user_id', userId)
+        .eq('semester_code', CourseUtils.cleanSemester(semesterCode))
+        .maybeSingle();
   }
 
-  Future<SemesterAnalytics?> getAnalytics(
-    String userId,
-    String semesterCode,
-  ) async {
-    final safeSem = CourseUtils.cleanSemester(semesterCode);
-    final cached = _cache.getCachedDashboardAnalytics(userId, safeSem);
-    if (cached != null) {
-      final key = 'analytics:$userId:$safeSem';
-      if (_shouldBackgroundRefetch(key)) {
-        _lastFetched[key] = DateTime.now();
-        _fetchAndCacheAnalytics(userId, safeSem).catchError((_) => null);
-      }
-      return SemesterAnalytics.fromJson(cached);
-    }
-    _lastFetched['analytics:$userId:$safeSem'] = DateTime.now();
-    return await _fetchAndCacheAnalytics(userId, safeSem);
+  Future<bool> _userScopeSynced(String userId) => _db.isScopeSynced(ScopeCatalog.userScope(userId));
+
+  Future<SemesterAnalytics?> getAnalytics(String userId, String semesterCode) async {
+    final row = await _row('semester_analytics', userId, semesterCode);
+    return row == null ? null : SemesterAnalytics.fromJson(row);
   }
 
-  Future<SemesterAnalytics?> _fetchAndCacheAnalytics(
-    String userId,
-    String semesterCode,
-  ) async {
-    try {
-      final data = await _supabase
-          .from('semester_analytics')
-          .select()
-          .eq('user_id', userId)
-          .eq('semester_code', semesterCode)
-          .maybeSingle();
-
-      if (data == null) return null;
-      final safeSem = CourseUtils.cleanSemester(semesterCode);
-      await _cache.cacheDashboardAnalytics(userId, safeSem, data);
-      return SemesterAnalytics.fromJson(data);
-    } catch (e) {
-      throw Exception('Failed to fetch analytics: $e');
-    }
-  }
-
-  Future<UserSemesterState?> getUserSemesterState(
-    String userId,
-    String semesterCode,
-  ) async {
-    final safeSem = CourseUtils.cleanSemester(semesterCode);
-    final cached = _cache.getCachedDashboardSchedule(userId, safeSem);
-    if (cached != null) {
-      final key = 'state:$userId:$safeSem';
-      if (_shouldBackgroundRefetch(key)) {
-        _lastFetched[key] = DateTime.now();
-        _fetchAndCacheState(userId, safeSem).catchError((_) => null);
-      }
-      return UserSemesterState.fromJson(cached);
-    }
-    _lastFetched['state:$userId:$safeSem'] = DateTime.now();
-    return await _fetchAndCacheState(userId, safeSem);
-  }
-
-  Future<UserSemesterState?> _fetchAndCacheState(
-    String userId,
-    String semesterCode,
-  ) async {
-    try {
-      final data = await _supabase
-          .from('user_semester_states')
-          .select()
-          .eq('user_id', userId)
-          .eq('semester_code', semesterCode)
-          .maybeSingle();
-
-      if (data == null) return null;
-      final safeSem = CourseUtils.cleanSemester(semesterCode);
-      await _cache.cacheDashboardSchedule(userId, safeSem, data);
-      return UserSemesterState.fromJson(data);
-    } catch (e) {
-      throw Exception('Failed to fetch cache: $e');
-    }
-  }
-
-  Future<void> updateAnalytics(SemesterAnalytics analytics) async {
-    try {
-      final json = analytics.toJson();
-      await _supabase
-          .from('semester_analytics')
-          .update(json)
-          .eq('id', analytics.id);
-      
-      // Update cache
-      await _cache.cacheDashboardAnalytics(analytics.userId, analytics.semesterCode, json);
-    } catch (e) {
-      throw Exception('Failed to update analytics: $e');
-    }
+  Future<UserSemesterState?> getUserSemesterState(String userId, String semesterCode) async {
+    final row = await _row('user_semester_states', userId, semesterCode);
+    return row == null ? null : UserSemesterState.fromJson(row);
   }
 }
 
 @riverpod
 DashboardRepository dashboardRepository(Ref ref) {
-  final supabase = ref.watch(supabaseClientProvider);
-  final cache = ref.watch(cacheServiceProvider);
-  return DashboardRepository(supabase, cache);
+  return DashboardRepository(ref.watch(appDatabaseProvider));
 }
 
 // Quick provider to get dashboard state for current user.

@@ -8,6 +8,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../core/data/data_providers.dart';
+import '../../../core/data/repos/local_first.dart';
 import '../../../core/services/portal_service.dart';
 import '../../../core/services/telemetry_service.dart';
 import '../../../core/config/supabase_config.dart';
@@ -16,6 +18,8 @@ import '../../../core/widgets/ewumate_app_bar.dart';
 import '../../../core/widgets/glass_kit.dart';
 import '../../../core/services/cache_service.dart';
 import '../../../core/providers/academic_providers.dart';
+import '../../../core/utils/refresh_utils.dart';
+import '../../advising/presentation/user_academic_providers.dart';
 import '../../auth/auth_providers.dart';
 import '../../onboarding/onboarding_repository.dart';
 import '../repositories/portal_sync_repository.dart';
@@ -140,10 +144,14 @@ class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen>
 
   Future<void> _loadAvailableSemesters() async {
     try {
-      final res = await Supabase.instance.client
-          .from('semesters')
-          .select('code, title, is_active, portal_semester_id')
-          .order('portal_semester_id', ascending: false);
+      final res = await LocalFirst(ref.read(appDatabaseProvider)).rows(
+        'semesters',
+        compare: rowOrder('portal_semester_id', ascending: false),
+        server: () async => List<Map<String, dynamic>>.from(await Supabase.instance.client
+            .from('semesters')
+            .select('code, title, is_active, portal_semester_id')
+            .order('portal_semester_id', ascending: false)),
+      );
       final list = List<Map<String, dynamic>>.from(res as List);
       if (mounted && list.isNotEmpty) {
         setState(() {
@@ -556,7 +564,18 @@ class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen>
         await ref.read(onboardingRepositoryProvider).recalculateStats(activeSemCode);
       } catch (_) {}
 
-      ref.invalidate(profileProvider);
+      // The import wrote to the server directly. Screens read the local copy,
+      // so pull those changes before they re-read (a dropped course must not
+      // linger in the schedule or in advising). Offline: the next sync does it.
+      try {
+        await ref.read(syncCoordinatorProvider)?.syncNow(force: true).timeout(const Duration(seconds: 20));
+      } catch (_) {}
+
+      if (mounted) {
+        ref.invalidate(profileProvider);
+        ref.invalidate(excludedCourseCodesProvider);
+        RefreshUtils.refreshAcademicData(ref);
+      }
 
       TelemetryService.trackEvent(
         'portal_sync_completed',

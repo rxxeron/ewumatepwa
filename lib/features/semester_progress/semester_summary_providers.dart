@@ -15,6 +15,8 @@ import 'package:ewumate/core/providers/academic_providers.dart';
 import 'package:ewumate/core/models/models/scholarship_rule_model.dart';
 import 'package:ewumate/core/repositories/course_repository.dart';
 import 'package:ewumate/core/repositories/dashboard_repository.dart';
+import 'package:ewumate/core/data/data_providers.dart';
+import 'package:ewumate/core/data/repos/local_queries.dart';
 
 class AcademicYear {
   final int yearNumber;
@@ -474,8 +476,11 @@ final currentYearEarnedCreditsProvider = FutureProvider<double>((ref) async {
 final _gradeScaleRowsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
   final local = await ref.watch(localRowsProvider(('grade_scale', null)).future);
   if (local.isNotEmpty) return local;
-  final res = await Supabase.instance.client.from('grade_scale').select('*');
-  return (res as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  return LocalQueries(ref.read(appDatabaseProvider)).rowsOrServer(
+    'grade_scale',
+    scope: 'reference',
+    server: () => Supabase.instance.client.from('grade_scale').select('*'),
+  );
 });
 
 Future<List<Map<String, dynamic>>> _policyRows(Ref ref, String policy) async =>
