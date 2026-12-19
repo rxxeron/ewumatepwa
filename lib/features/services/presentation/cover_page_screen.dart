@@ -136,7 +136,7 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
       
       // Also load enrolled courses from enrollments table as it's more reliable
       final user = ref.read(currentUserProvider);
-      final currentSem = ref.read(currentSemesterCodeProvider).value;
+      final currentSem = await ref.read(currentSemesterCodeProvider.future);
       if (user != null && currentSem != null) {
         final cleanSem = currentSem.replaceAll(' ', '');
         final enrollRes = await LocalFirst(ref.read(appDatabaseProvider), userId: user.id).rows(
@@ -375,8 +375,11 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
             .maybeSingle(),
       );
 
-        if (!mounted) return;
+        // Another course may have been picked while this one was loading.
+        bool stale() => !mounted || _courseCode != courseCode || _section != section;
+        if (stale()) return;
         setState(() {
+          _courseFill++;
           _courseTitle = res?['course_name']?.toString() ?? '';
           _teacherName = res?['faculty_full_name']?.toString() ?? '';
           
@@ -405,10 +408,14 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
                 .maybeSingle(),
           );
           final title = metaRes?['name']?.toString() ?? '';
-          if (!mounted) return;
-          if (title.isNotEmpty) setState(() => _courseTitle = title);
+          if (stale()) return;
+          if (title.isNotEmpty) {
+            setState(() {
+              _courseTitle = title;
+              _courseFill++;
+            });
+          }
         }
-        if (mounted) setState(() => _courseFill++);
 
         // Prompt student to update faculty if marked as TBA or empty
         final currentTeacher = _teacherName.trim().toUpperCase();
@@ -1051,6 +1058,9 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
                                           setState(() {
                                             _courseCode = course['course_code'].toString();
                                             _section = course['section']?.toString() ?? '';
+                                            // Never leave the last course's details if the lookup fails.
+                                            _courseTitle = '';
+                                            _teacherName = '';
                                             _courseFill++;
                                           });
                                           _fetchFacultyDetails(_courseCode, _section, semesterCode);

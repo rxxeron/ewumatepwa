@@ -10,6 +10,7 @@ import 'package:ewumate/core/providers/academic_providers.dart';
 import 'package:ewumate/core/providers/supabase_provider.dart';
 import 'package:ewumate/core/repositories/auth_repository.dart';
 import 'package:ewumate/core/repositories/profile_repository.dart';
+import 'package:ewumate/features/services/presentation/cover_members_card.dart';
 import 'package:ewumate/features/services/presentation/cover_page_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -31,10 +32,27 @@ Future<AppDatabase> _database() async {
   ]) {
     await db.putRow(tbl: 'programs', rowId: p['program_code']!, scope: scope, data: p);
   }
+  for (final s in ['user:u1', 'courses:fall2026']) {
+    await db.into(db.syncScopes).insert(SyncScopesCompanion.insert(scope: s, cursor: const Value('c1')));
+  }
+  for (final c in const [
+    {'course_code': 'CSE207', 'section_number': '1', 'course_name': 'Data Structures', 'faculty_full_name': 'Teacher A'},
+    {'course_code': 'CSE110', 'section_number': '1', 'faculty_full_name': 'Teacher B'},
+  ]) {
+    final code = c['course_code']!;
+    await db.putRow(tbl: 'courses_fall2026', rowId: code, scope: 'courses:fall2026', semester: 'fall2026', data: c);
+    await db.putRow(
+        tbl: 'enrollments',
+        rowId: code,
+        scope: 'user:u1',
+        semester: 'fall2026',
+        data: {'user_id': 'u1', 'course_code': code, 'section': '1', 'semester_code': 'fall2026'});
+  }
+  // The course list (course_metadata) has not synced, so reading it fails here.
   return db;
 }
 
-Future<void> _pump(WidgetTester tester) async {
+Future<void> _pump(WidgetTester tester, {String? semester}) async {
   tester.view.physicalSize = const Size(390, 844);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -50,7 +68,7 @@ Future<void> _pump(WidgetTester tester) async {
             const User(id: 'u1', appMetadata: {}, userMetadata: {}, aud: '', createdAt: '')),
         userProfileProvider.overrideWith((ref) => Stream.value(
             const Profile(id: 'u1', fullName: 'Lead Student', studentId: '1', programCode: 'CSE'))),
-        currentSemesterCodeProvider.overrideWith((ref) async => null),
+        currentSemesterCodeProvider.overrideWith((ref) async => semester),
         academicStateProvider.overrideWith((ref) async => null),
         semestersProvider.overrideWith((ref) async => []),
       ],
@@ -157,5 +175,32 @@ void main() {
     await _type(tester, _field('Topic / Project Title'), '\u0986\u09ae\u09bf');
     expect(await _generate(tester), isNull);
     expect(find.text('Use English letters', skipOffstage: false), findsOneWidget);
+  });
+
+  testWidgets("picking another course never keeps the last one's details", (tester) async {
+    await _pump(tester, semester: 'fall2026');
+    Future<void> pick(String code) async {
+      await _show(tester, find.byIcon(Icons.arrow_drop_down_circle_outlined, skipOffstage: false));
+      await tester.tap(find.byIcon(Icons.arrow_drop_down_circle_outlined));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('$code (Sec 1)'));
+      await tester.pumpAndSettle();
+    }
+
+    await pick('CSE207');
+    expect(find.text('Data Structures', skipOffstage: false), findsOneWidget);
+    expect(find.text('Teacher A', skipOffstage: false), findsOneWidget);
+
+    // This one has a teacher but no title, and looking the title up fails.
+    await pick('CSE110');
+    final sent = await _generate(tester);
+    expect(sent?['course_code'], 'CSE110');
+    expect(sent?['course_title'], '');
+    expect(sent?['teacher_name'], 'Teacher B');
+  });
+
+  test('control characters are refused, pasted tabs are not', () {
+    expect(coverText('A\u0007B'), 'Use English letters');
+    expect(coverText('A\tB'), isNull);
   });
 }

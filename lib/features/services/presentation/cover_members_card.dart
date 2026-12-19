@@ -38,7 +38,7 @@ class CoverMember {
 
 // The PDF's font has no other letters (Bangla would print as boxes).
 final RegExp _unprintable =
-    RegExp('[^\u0000-\u00FF\u2013\u2014\u2018\u2019\u201C\u201D\u2022\u2026]');
+    RegExp('[^\t\n\r\u0020-\u007E\u00A0-\u00FF\u2013\u2014\u2018\u2019\u201C\u201D\u2022\u2026]');
 
 String? coverText(String? value, {bool required = false}) {
   final text = value?.trim() ?? '';
