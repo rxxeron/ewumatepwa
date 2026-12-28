@@ -3,12 +3,10 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
-import 'dart:convert';
-import 'package:http/http.dart' as http;
-import '../../core/config/supabase_config.dart';
 import '../../core/data/data_providers.dart';
 import '../../core/data/db/app_database.dart';
 import '../../core/data/repos/local_queries.dart';
+import '../../core/data/repos/weekly_grid_request.dart';
 import '../../core/utils/course_utils.dart';
 
 final dashboardRepositoryProvider = Provider<DashboardRepository>((ref) {
@@ -36,9 +34,11 @@ class DashboardRepository {
   /// build it once (it arrives through sync), instead of on every refresh.
   static final Set<String> _gridRebuildRequested = {};
 
-  void _requestGridOnce(String userId, String semesterCode) {
+  Future<void> _requestGridOnce(String userId, String semesterCode) async {
+    // No classes, no grid to build: an empty one is right.
+    if (!await _local.isEnrolled(userId, semesterCode)) return;
     if (!_gridRebuildRequested.add('$userId|${CourseUtils.cleanSemester(semesterCode)}')) return;
-    unawaited(syncWeeklySchedule(userId));
+    await syncWeeklySchedule(userId);
   }
 
   Future<Map<String, dynamic>?> _getCachedActiveSemesterDates(String track) =>
@@ -135,7 +135,7 @@ class DashboardRepository {
           (results[6] as Map<String, dynamic>?)?['classes_start_date']
               ?.toString();
 
-      if (weeklyGrid.isEmpty) _requestGridOnce(effectiveUserId, semesterCode);
+      if (weeklyGrid.isEmpty) unawaited(_requestGridOnce(effectiveUserId, semesterCode));
 
       // 2. Evaluate Standard (Tri) Track Local State
       String stdDay = dayName;
@@ -287,24 +287,12 @@ class DashboardRepository {
     }
   }
 
-  /// Triggers the sync-schedule Edge Function to regenerate the weekly_grid_cache.
+  /// Asks the server to rebuild the user's weekly grid.
   Future<void> syncWeeklySchedule(String userId) async {
     try {
-      debugPrint('[Dashboard] Proactively triggering sync-schedule (No-JWT) for: $userId');
-      final functionsUrl = '${AppConfig.getSupabaseUrl}/functions/v1';
-      final uri = Uri.parse('$functionsUrl/sync-schedule');
-      await http.post(
-        uri,
-        headers: {
-          'Content-Type': 'application/json',
-          'apikey': AppConfig.getSupabaseAnonKey,
-        },
-        body: jsonEncode({
-          'user_id': userId,
-        }),
-      );
+      await requestWeeklyGrid(_supabase, userId);
     } catch (e) {
-      debugPrint('[Dashboard] Proactive sync error: $e');
+      debugPrint('[Dashboard] Weekly grid rebuild failed: $e');
     }
   }
 
@@ -512,7 +500,7 @@ class DashboardRepository {
               as Map<String, dynamic>? ??
           {};
 
-      if (weeklyGrid.isEmpty) _requestGridOnce(uid, semesterCode);
+      if (weeklyGrid.isEmpty) unawaited(_requestGridOnce(uid, semesterCode));
 
       bool isOverallPhrmUser = false;
       for (var dayClasses in weeklyGrid.values) {
