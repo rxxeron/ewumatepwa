@@ -496,7 +496,7 @@ class _CoverPageScreenState extends ConsumerState<CoverPageScreen> {
         );
       },
     );
-    if (picked != null) {
+    if (picked != null && mounted) {
       setState(() {
         final dateStr = picked.toString().split(' ')[0];
         if (isSubmission) {

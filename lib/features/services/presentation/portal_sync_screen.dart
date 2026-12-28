@@ -203,6 +203,7 @@ class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen>
       debugPrint('[PortalSyncScreen] Error saving local credentials: $e');
     }
 
+    if (!mounted) return;
     TelemetryService.trackEvent('portal_sync_started');
 
     setState(() {
@@ -493,13 +494,20 @@ class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen>
       _errorMessage = null;
     });
 
+    // The sync runs to the end even if the student leaves this screen, so nothing
+    // is left half saved. Read what it needs now: `ref` stops working then.
+    final container = ProviderScope.containerOf(context, listen: false);
+    final portalSyncRepo = ref.read(portalSyncRepositoryProvider);
+    final cache = ref.read(cacheServiceProvider);
+    final onboardingRepo = ref.read(onboardingRepositoryProvider);
+    final sync = ref.read(syncCoordinatorProvider);
+
     try {
       final activeSemCode = result.semesterCode.isNotEmpty
           ? CourseUtils.cleanSemester(result.semesterCode)
           : CourseUtils.cleanSemester(result.activeSemesterName);
 
       // 1. Fetch course names
-      final portalSyncRepo = ref.read(portalSyncRepositoryProvider);
       final courseNames = await portalSyncRepo.fetchCourseNames(activeSemCode);
 
       // Step 1: Saving course routine
@@ -520,10 +528,9 @@ class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen>
         );
 
         try {
-          final cache = ref.read(cacheServiceProvider);
           await cache.invalidateDashboardSchedule(user.id, activeSemCode);
-          ref.invalidate(academicStateProvider);
-          ref.invalidate(currentSemesterCodeProvider);
+          container.invalidate(academicStateProvider);
+          container.invalidate(currentSemesterCodeProvider);
         } catch (_) {}
       }
 
@@ -561,21 +568,19 @@ class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen>
       await Future.delayed(const Duration(milliseconds: 400));
 
       try {
-        await ref.read(onboardingRepositoryProvider).recalculateStats(activeSemCode);
+        await onboardingRepo.recalculateStats(activeSemCode);
       } catch (_) {}
 
       // The import wrote to the server directly. Screens read the local copy,
       // so pull those changes before they re-read (a dropped course must not
       // linger in the schedule or in advising). Offline: the next sync does it.
       try {
-        await ref.read(syncCoordinatorProvider)?.syncNow(force: true).timeout(const Duration(seconds: 20));
+        await sync?.syncNow(force: true).timeout(const Duration(seconds: 20));
       } catch (_) {}
 
-      if (mounted) {
-        ref.invalidate(profileProvider);
-        ref.invalidate(excludedCourseCodesProvider);
-        RefreshUtils.refreshAcademicData(ref);
-      }
+      container.invalidate(profileProvider);
+      container.invalidate(excludedCourseCodesProvider);
+      RefreshUtils.refreshContainer(container);
 
       TelemetryService.trackEvent(
         'portal_sync_completed',

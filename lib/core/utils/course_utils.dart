@@ -126,22 +126,37 @@ class CourseUtils {
     return true;
   }
 
-  /// Normalizes track to match the database values ('bi_semester' or 'tri_semester').
+  /// Normalizes track to the database values: 'tri_semester' (undergraduate),
+  /// 'bi_semester' (B.Pharm / LL.B), 'graduate', 'graduate_bi' (M.Pharm / LL.M).
   static String normalizeTrack(String? track) {
     if (track == null || track.isEmpty) return 'tri_semester';
     final s = track.trim().toLowerCase();
+    if (s == 'graduate' || s == 'graduate_bi') return s;
     if (s == 'bi_semester' || s == 'bi' || s.contains('phrm') || s.contains('pharm') || s.contains('law') || s.contains('llb')) {
       return 'bi_semester';
     }
     return 'tri_semester';
   }
 
-  /// RESTORED: Resolves dynamic table names (e.g., calendar_spring2026_phrm_llb)
+  /// True for tracks with two semesters a year (Spring and Fall).
+  static bool isBiTrack(String? track) {
+    final t = normalizeTrack(track);
+    return t == 'bi_semester' || t == 'graduate_bi';
+  }
+
+  /// Calendar table suffix of each track.
+  static const calendarSuffix = {
+    'tri_semester': '',
+    'bi_semester': '_phrm_llb',
+    'graduate': '_grad',
+    'graduate_bi': '_mphrm_llm',
+  };
+
+  /// Resolves dynamic table names (e.g., calendar_spring2026_phrm_llb, calendar_fall2026_grad)
   static String semesterTable(String prefix, String semesterCode, {String? cycleType}) {
     final safeSem = cleanSemester(semesterCode);
     final table = '${prefix}_$safeSem';
-    final isBi = normalizeTrack(cycleType) == 'bi_semester';
-    final programSpecifier = (prefix == 'calendar' && isBi) ? '_phrm_llb' : '';
+    final programSpecifier = prefix == 'calendar' ? calendarSuffix[normalizeTrack(cycleType)]! : '';
     return '$table$programSpecifier';
   }
 

@@ -1,3 +1,4 @@
+import '../../core/utils/course_utils.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -38,6 +39,7 @@ class _ProgramSelectionScreenState extends ConsumerState<ProgramSelectionScreen>
     if (_welcomeShown) return;
     _welcomeShown = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       OnboardingOverlay.show(
         context: context,
         featureKey: 'welcome_flow',
@@ -442,7 +444,7 @@ class _ProgramSelectionScreenState extends ConsumerState<ProgramSelectionScreen>
                         items: _semesters.where((sem) {
                           if (_selectedDeptName == null) return true;
                           final dept = _departments.where((d) => d['name'] == _selectedDeptName).firstOrNull;
-                          if (dept != null && dept['track'] == 'bi_semester') {
+                          if (dept != null && CourseUtils.isBiTrack(dept['track'])) {
                             return !sem.contains("Summer");
                           }
                           return true;

@@ -62,6 +62,7 @@ class DashboardController {
     try {
       final AcademicState? academicState = await ref.read(academicStateProvider.future);
 
+      if (!ref.context.mounted) return;
       if (academicState == null) {
         state.loadingInit = false;
         onStateChanged();
@@ -107,7 +108,7 @@ class DashboardController {
       onStateChanged();
 
       // Background parallel routines
-
+      if (!ref.context.mounted) return;
       loadPendingAttendance(ref: ref);
       checkAdvisingBanner(nextSemesterCode, scheduleData['advising_end']);
       checkPortalSyncGuide();
@@ -125,7 +126,7 @@ class DashboardController {
 
     try {
       final profile = ref.read(profileProvider).value;
-      final bool isBiSemester = CourseUtils.normalizeTrack(profile?.track) == 'bi_semester';
+      final track = CourseUtils.normalizeTrack(profile?.track);
 
       // Fast check: retrieve weeklyGrid and semConfig already in memory / cache
       Map<String, dynamic> grid = {};
@@ -144,7 +145,7 @@ class DashboardController {
       final calendarTable = CourseUtils.semesterTable(
         'calendar',
         state.semesterCode,
-        cycleType: isBiSemester ? 'bi_semester' : 'tri_semester',
+        cycleType: track,
       );
       final Future<dynamic> holidaysFuture = local
           .calendarEvents(calendarTable)
@@ -368,6 +369,10 @@ class DashboardController {
     final currentUser = user;
     if (currentUser == null || state.semesterCode.isEmpty) return;
 
+    // Leaving Home while this saves must not lose the attendance.
+    final container = ProviderScope.containerOf(ref.context, listen: false);
+    final progress = ref.read(semesterProgressRepositoryProvider);
+
     state.isSavingAttendance = true;
     onStateChanged();
 
@@ -377,7 +382,7 @@ class DashboardController {
       final courseCode = (item['course_code'] as String).toUpperCase().replaceAll(' ', '');
 
       // Fresh lookup from SemesterProgressRepository to avoid stale course_map overwrite
-      final progressData = await ref.read(semesterProgressRepositoryProvider).getSemesterProgressData(
+      final progressData = await progress.getSemesterProgressData(
         currentUser.id,
         state.semesterCode,
       );
@@ -407,7 +412,7 @@ class DashboardController {
       marksData['attendance'] = attendance;
       updatedMap['marks_data'] = marksData;
 
-      await ref.read(semesterProgressRepositoryProvider).saveCourseMarks(
+      await progress.saveCourseMarks(
         currentUser.id,
         state.semesterCode,
         updatedMap,
@@ -427,7 +432,7 @@ class DashboardController {
       state.isSavingAttendance = false;
       onStateChanged();
 
-      ref.invalidate(semesterProgressDataProvider(state.semesterCode));
+      container.invalidate(semesterProgressDataProvider(state.semesterCode));
     } catch (e) {
       state.isSavingAttendance = false;
       onStateChanged();
@@ -444,6 +449,10 @@ class DashboardController {
     final currentUser = user;
     if (currentUser == null || state.semesterCode.isEmpty) return 0;
 
+    // Leaving Home while this saves must not lose the attendance.
+    final container = ProviderScope.containerOf(ref.context, listen: false);
+    final progress = ref.read(semesterProgressRepositoryProvider);
+
     state.isSavingAttendance = true;
     onStateChanged();
 
@@ -451,7 +460,7 @@ class DashboardController {
       final List<Future<void>> saveFutures = [];
       final List<String> codesDatesAndTypes = [];
 
-      final progressData = await ref.read(semesterProgressRepositoryProvider).getSemesterProgressData(currentUser.id, state.semesterCode);
+      final progressData = await progress.getSemesterProgressData(currentUser.id, state.semesterCode);
       final Map<String, Map<String, dynamic>> accumulatedCourseUpdates = {};
 
       for (final item in items) {
@@ -492,7 +501,7 @@ class DashboardController {
 
       for (final entry in accumulatedCourseUpdates.entries) {
         saveFutures.add(
-          ref.read(semesterProgressRepositoryProvider).saveCourseMarks(currentUser.id, state.semesterCode, entry.value),
+          progress.saveCourseMarks(currentUser.id, state.semesterCode, entry.value),
         );
       }
 
@@ -514,7 +523,7 @@ class DashboardController {
         });
         state.isSavingAttendance = false;
         onStateChanged();
-        ref.invalidate(semesterProgressDataProvider(state.semesterCode));
+        container.invalidate(semesterProgressDataProvider(state.semesterCode));
       } else {
         state.isSavingAttendance = false;
         onStateChanged();
@@ -540,7 +549,9 @@ class DashboardController {
     final sessionType = CourseUtils.normalizeSessionType(item.sessionType);
     final courseCode = item.courseCode.toUpperCase().replaceAll(' ', '');
 
-    final progressData = await ref.read(semesterProgressRepositoryProvider).getSemesterProgressData(currentUser.id, state.semesterCode);
+    final container = ProviderScope.containerOf(ref.context, listen: false);
+    final progress = ref.read(semesterProgressRepositoryProvider);
+    final progressData = await progress.getSemesterProgressData(currentUser.id, state.semesterCode);
     final courseMap = progressData.firstWhere(
       (c) => CourseUtils.areEquivalent(c['course_code'], courseCode),
       orElse: () => <String, dynamic>{},
@@ -569,7 +580,7 @@ class DashboardController {
     marksData['attendance'] = attendance;
     updatedMap['marks_data'] = marksData;
 
-    await ref.read(semesterProgressRepositoryProvider).saveCourseMarks(currentUser.id, state.semesterCode, updatedMap);
+    await progress.saveCourseMarks(currentUser.id, state.semesterCode, updatedMap);
 
     for (final pi in state.pendingAttendanceItems) {
       if (CourseUtils.areEquivalent(pi['course_code'], courseCode)) {
@@ -583,7 +594,7 @@ class DashboardController {
         CourseUtils.normalizeSessionType(i['session_type'] as String?) == sessionType);
     onStateChanged();
 
-    ref.invalidate(semesterProgressDataProvider(state.semesterCode));
+    container.invalidate(semesterProgressDataProvider(state.semesterCode));
   }
 
   Future<void> markTaskCompleted({

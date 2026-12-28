@@ -1,3 +1,4 @@
+import '../../../core/utils/course_utils.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -34,9 +35,7 @@ final pendingGradesProvider = FutureProvider<List<Map<String, dynamic>>>((
 
   try {
     // 1. Fetch Active Semester configuration
-    final trackStr = (profile.track ?? '').toLowerCase();
-    final isBi = trackStr.contains('bi') || trackStr.contains('phrm') || trackStr.contains('law') || trackStr.contains('llb');
-    final track = isBi ? 'bi_semester' : 'tri_semester';
+    final track = CourseUtils.normalizeTrack(profile.track ?? profile.semesterType);
 
     final client = ref.read(supabaseClientProvider);
     final local = LocalFirst(ref.read(appDatabaseProvider), userId: user.id);
@@ -45,22 +44,14 @@ final pendingGradesProvider = FutureProvider<List<Map<String, dynamic>>>((
       where: (r) => r['track'] == track,
       server: () => client
           .from('active_semester')
-          .select('current_semester_code, next_semester_code, grade_submission_start')
+          .select('current_semester_code, next_semester_code, grade_submission_start, grade_submission_deadline')
           .eq('track', track)
           .maybeSingle(),
     );
 
     final activeCode = activeSemRes?['current_semester_code'] as String?;
     final nextCode = activeSemRes?['next_semester_code'] as String?;
-    final submissionStartStr = activeSemRes?['grade_submission_start'];
-
-    bool isPhase2Active = false;
-    if (submissionStartStr != null) {
-      final submissionStart = DateTime.tryParse(submissionStartStr.toString());
-      if (submissionStart != null && DateTime.now().isAfter(submissionStart.add(const Duration(days: 1)))) {
-        isPhase2Active = true;
-      }
-    }
+    final isPhase2Active = gradeEntryOpen(activeSemRes, DateTime.now());
 
     // 2. Query ALL enrollments with 'enrolled' status that have no grade
     final res = await local.rows(
@@ -126,8 +117,7 @@ class _GradeEntryScreenState extends ConsumerState<GradeEntryScreen> {
 
   double _getDynamicGradePoint(String grade, List<GradeScale> scale, String semesterCode) {
     final policy = GradeHelper.getPolicyForSemester(semesterCode);
-    final entry = scale.where((s) => s.grade == grade && s.policy == policy).firstOrNull 
-               ?? scale.where((s) => s.grade == grade).firstOrNull;
+    final entry = scale.where((s) => s.grade == grade && s.policy == policy).firstOrNull;
     
     if (entry != null) return entry.point;
     
@@ -147,8 +137,12 @@ class _GradeEntryScreenState extends ConsumerState<GradeEntryScreen> {
 
     setState(() => _isSaving = true);
 
+    final outbox = ref.read(outboxProvider);
+    final writer = ref.read(localWriterProvider);
+    final supabase = ref.read(supabaseClientProvider);
+    final sync = ref.read(syncCoordinatorProvider);
+
     try {
-      final outbox = ref.read(outboxProvider);
       final queuedBefore = await outbox.lastId();
       for (final enrollment in pendingGrades) {
         final eid = enrollment['id'];
@@ -165,16 +159,15 @@ class _GradeEntryScreenState extends ConsumerState<GradeEntryScreen> {
         };
         // Through the outbox: the local row changes at once and the server
         // update is sent by the sync below (or the next one, if offline).
-        final writer = ref.read(localWriterProvider);
         if (writer != null) {
           await writer.update('enrollments', '$eid', values, label: 'Grade entry');
         } else {
-          await ref.read(supabaseClientProvider).from('enrollments').update(values).eq('id', eid);
+          await supabase.from('enrollments').update(values).eq('id', eid);
         }
       }
 
       try {
-        await ref.read(syncCoordinatorProvider)?.syncNow(force: true).timeout(const Duration(seconds: 10));
+        await sync?.syncNow(force: true).timeout(const Duration(seconds: 10));
       } catch (_) {}
 
       // The server refused a grade: the outbox has already put the row back,
@@ -186,8 +179,8 @@ class _GradeEntryScreenState extends ConsumerState<GradeEntryScreen> {
         rowIds: [for (final e in pendingGrades) '${e['id']}'],
       );
       if (rejected.isNotEmpty) {
-        ref.invalidate(pendingGradesProvider);
         if (mounted) {
+          ref.invalidate(pendingGradesProvider);
           final reason = rejected.first.lastError ?? 'The server did not accept the grade.';
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text('Could not save grades: $reason', style: GoogleFonts.sora())),
@@ -196,10 +189,9 @@ class _GradeEntryScreenState extends ConsumerState<GradeEntryScreen> {
         return;
       }
 
-      ref.invalidate(pendingGradesProvider);
-      ref.invalidate(requiresGradeEntryProvider);
-      
       if (mounted) {
+        ref.invalidate(pendingGradesProvider);
+        ref.invalidate(requiresGradeEntryProvider);
         // Go back to auth check
         context.go('/');
       }
@@ -242,6 +234,7 @@ class _GradeEntryScreenState extends ConsumerState<GradeEntryScreen> {
             ),
             onPressed: () async {
               await context.push('/portal-sync');
+              if (!mounted) return;
               ref.invalidate(pendingGradesProvider);
             },
           ),
@@ -366,6 +359,7 @@ class _GradeEntryScreenState extends ConsumerState<GradeEntryScreen> {
                       GestureDetector(
                         onTap: () async {
                           await context.push('/portal-sync');
+              if (!mounted) return;
                           ref.invalidate(pendingGradesProvider);
                         },
                         child: Container(

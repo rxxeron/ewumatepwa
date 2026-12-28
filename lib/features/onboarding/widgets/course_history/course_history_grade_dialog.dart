@@ -22,9 +22,7 @@ class CourseHistoryGradeDialog {
         .toList();
 
     if (grades.isEmpty) {
-      grades = (policy == 'legacy')
-          ? ["A+", "A", "A-", "B+", "B", "B-", "C+", "C", "D", "F"]
-          : ["A+", "A", "A-", "B+", "B", "B-", "C+", "C", "C-", "D+", "D", "F"];
+      grades = GradeHelper.gradesFor(policy);
     }
 
     if (scale.isNotEmpty) {

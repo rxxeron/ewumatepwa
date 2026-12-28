@@ -55,6 +55,7 @@ class _StudyVaultScreenState extends ConsumerState<StudyVaultScreen> {
   void _onSearchChanged(String query) {
     _debounceTimer?.cancel();
     _debounceTimer = Timer(const Duration(milliseconds: 400), () {
+      if (!mounted) return;
       final trimmed = query.trim();
       final effectiveQuery = (_isValidSearchQuery(trimmed) && trimmed.isNotEmpty) ? trimmed : null;
 

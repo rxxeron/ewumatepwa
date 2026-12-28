@@ -1,3 +1,4 @@
+import '../../core/utils/course_utils.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -86,7 +87,7 @@ final academicYearsFutureProvider = FutureProvider<List<AcademicYear>>((
 
   final track = profile.track ?? 'tri_semester';
   final bool isFallPhrm =
-      track == 'bi_semester' &&
+      CourseUtils.isBiTrack(track) &&
       (profile.admittedSemester?.toLowerCase().startsWith('fall') ?? false);
 
   // Filter out semesters that are effectively empty (no credits and no TGPA)
@@ -126,7 +127,7 @@ final academicYearsFutureProvider = FutureProvider<List<AcademicYear>>((
     currentGroup.add(s);
 
     // Dynamic group size: Fall PHRM Year 1 = 3, Year 2+ = 2. Others = track-based.
-    int targetSize = (track == 'bi_semester') ? 2 : 3;
+    int targetSize = (CourseUtils.isBiTrack(track)) ? 2 : 3;
     if (isFallPhrm && currentYearIndex == 1) targetSize = 3;
 
     if (currentGroup.length == targetSize) {

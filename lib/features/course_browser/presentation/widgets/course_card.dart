@@ -49,7 +49,7 @@ class _CourseCardState extends ConsumerState<CourseCard> {
 
       final profileRepo = ref.read(profileRepositoryProvider);
       final profile = await profileRepo.getProfile(user.id);
-      if (profile == null) return;
+      if (profile == null || !mounted) return;
 
       setState(() => _isUpdating = true);
 
@@ -137,7 +137,10 @@ class _CourseCardState extends ConsumerState<CourseCard> {
           width: 1,
         ),
       ),
-      child: ExpansionTile(
+      // Tap ripples are drawn on this, above the card's own colour.
+      child: Material(
+        type: MaterialType.transparency,
+        child: ExpansionTile(
         initiallyExpanded: false,
         tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         expandedCrossAxisAlignment: CrossAxisAlignment.start,
@@ -188,6 +191,7 @@ class _CourseCardState extends ConsumerState<CourseCard> {
           const Divider(height: 1, color: Colors.white10),
           _buildSectionsList(context),
         ],
+        ),
       ),
     );
   }

@@ -15,27 +15,83 @@ class GradeHelper {
     'S': 0, 'U': 0, 'W': 0, 'P': 0, 'I': 0, 'R': 0
   };
 
-  /// Determines which grading policy to use ('modern' or 'legacy') based on the semester code.
-  /// Up to Summer-2023 is 'legacy'. From Fall-2023 onwards is 'modern'.
+  /// Revised scale (EWU notice EWU(RO)/100/26-611, from Spring 2027): the
+  /// legacy grade points, with new mark cutoffs.
+  static const Map<String, double> defaultRevisedScale = defaultLegacyScale;
+
+  /// First semester of the revised policy (getSemesterValue of Spring2027).
+  static const int revisedFrom = 20271;
+
+  /// Lowest total mark (out of 100) for each grade, per policy.
+  static const Map<String, List<(String, double)>> markCutoffs = {
+    'revised': [
+      ('A+', 95), ('A', 90), ('A-', 87), ('B+', 83), ('B', 80), ('B-', 77),
+      ('C+', 73), ('C', 70), ('C-', 67), ('D+', 63), ('D', 60),
+    ],
+    'modern': [
+      ('A+', 80), ('A', 75), ('A-', 70), ('B+', 65), ('B', 60), ('B-', 55),
+      ('C+', 50), ('C', 45), ('D', 40),
+    ],
+    'legacy': [
+      ('A+', 80), ('A', 75), ('A-', 70), ('B+', 65), ('B', 60), ('B-', 55),
+      ('C+', 50), ('C', 45), ('C-', 40), ('D+', 35), ('D', 30),
+    ],
+  };
+
+  /// Under the revised policy a student must get at least this share of the
+  /// final exam's marks, or the course is an F.
+  static const double revisedFinalPassShare = 0.30;
+
+  /// Determines which grading policy to use ('legacy', 'modern' or 'revised').
+  /// Up to Summer-2023 is 'legacy', Fall-2023 to Fall-2026 'modern', and from
+  /// Spring-2027 'revised'.
   static String getPolicyForSemester(String semesterCode) {
     if (semesterCode.isEmpty) return 'modern';
-    
+
+    final order = getSemesterValue(semesterCode);
+    if (order >= revisedFrom) return 'revised';
+
     // Extract year using digits
     final digitStr = semesterCode.replaceAll(RegExp(r'\D'), '');
     final year = int.tryParse(digitStr) ?? 0;
-    
+
     if (year == 0) return 'modern';
     if (year < 2023) return 'legacy';
-    
+
     if (year == 2023) {
       final season = semesterCode.toLowerCase();
       if (season.contains('spring') || season.contains('summer')) {
         return 'legacy';
       }
     }
-    
+
     return 'modern';
   }
+
+  /// Letter grade for a total mark out of 100. Under the revised policy, a
+  /// final exam below 30% of its marks fails the course.
+  static String gradeForMarks(double total, {String policy = 'modern', double? finalObtained, double? finalMax}) {
+    if (policy == 'revised' && finalMax != null && finalMax > 0 && finalObtained != null &&
+        finalObtained < finalMax * revisedFinalPassShare) {
+      return 'F';
+    }
+    for (final (grade, min) in markCutoffs[policy] ?? markCutoffs['modern']!) {
+      if (total >= min) return grade;
+    }
+    return 'F';
+  }
+
+  /// Lowest total mark for [grade] under [policy], or 0 if the grade has none.
+  static double minMarksFor(String grade, String policy) {
+    for (final (g, min) in markCutoffs[policy] ?? markCutoffs['modern']!) {
+      if (g == grade) return min;
+    }
+    return 0;
+  }
+
+  /// Letter grades of [policy], best first.
+  static List<String> gradesFor(String policy) =>
+      [for (final (g, _) in markCutoffs[policy] ?? markCutoffs['modern']!) g, 'F'];
 
   /// Gets the grade point for a specific grade. If dynamicScale is provided, it uses that.
   static double getGradePoint(String grade, {String? semesterCode, Map<String, double>? dynamicScale}) {
@@ -44,7 +100,7 @@ class GradeHelper {
     }
     
     final policy = getPolicyForSemester(semesterCode ?? '');
-    final scale = policy == 'legacy' ? defaultLegacyScale : defaultModernScale;
+    final scale = policy == 'legacy' || policy == 'revised' ? defaultLegacyScale : defaultModernScale;
     return scale[grade] ?? 0.00;
   }
 
@@ -53,7 +109,7 @@ class GradeHelper {
       return validGpaGrades.contains(grade);
     }
     final policy = getPolicyForSemester(semesterCode ?? '');
-    if (policy == 'legacy') {
+    if (policy == 'legacy' || policy == 'revised') {
       // Legacy includes C- (1.7) and D+ (1.3) and D (1.0)
       return ['A+', 'A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'C-', 'D+', 'D', 'F', 'F*'].contains(grade);
     }

@@ -122,7 +122,7 @@ class _DashboardBannerTrayState extends ConsumerState<DashboardBannerTray> {
     // 4. Semester Transition Banner
     if (widget.semConfig != null) {
       final startStr = widget.semConfig!['grade_submission_start'];
-      final endStr = widget.semConfig!['grade_submission_end'];
+      final endStr = widget.semConfig!['grade_submission_deadline'];
       if (startStr != null && endStr != null) {
         final start = DateTime.tryParse(startStr.toString());
         final end = DateTime.tryParse(endStr.toString());

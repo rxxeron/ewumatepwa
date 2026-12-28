@@ -19,6 +19,17 @@ class FakeSyncServer implements SyncApi {
   int pulls = 0;
   bool offline = false;
 
+  /// Time one request takes, and the most requests that were open at once.
+  Duration latency = Duration.zero;
+  int _open = 0;
+  int maxOpen = 0;
+
+  Future<void> _travel() async {
+    if (++_open > maxOpen) maxOpen = _open;
+    if (latency > Duration.zero) await Future<void>.delayed(latency);
+    _open--;
+  }
+
   void write(String scope, String table, String rowId, Map<String, dynamic> row) {
     final x = ++_xid;
     _rows.putIfAbsent(scope, () => {}).putIfAbsent(table, () => {})[rowId] = (x, row);
@@ -61,6 +72,7 @@ class FakeSyncServer implements SyncApi {
     _net();
     pulls++;
     final s = since == null ? null : int.parse(since);
+    await _travel();
     final entries = (_rows[scope]?[table]?.entries.toList() ?? [])
       ..sort((a, b) => a.key.compareTo(b.key));
     final matching = entries
@@ -77,6 +89,7 @@ class FakeSyncServer implements SyncApi {
   @override
   Future<Tombstones> tombstones(String scope, String since) async {
     _net();
+    await _travel();
     final s = int.parse(since);
     if (s <= horizon) return const Tombstones(true, []);
     return Tombstones(false, [

@@ -227,7 +227,7 @@ class OnboardingRepository {
     // Filter out duplicates that contain underscores (e.g. summer_2025)
     list = list.where((s) => !s.contains('_')).toList();
 
-    if (semesterType == 'bi_semester') {
+    if (CourseUtils.isBiTrack(semesterType)) {
       list = list.where((s) => !s.toLowerCase().contains('summer')).toList();
     }
 

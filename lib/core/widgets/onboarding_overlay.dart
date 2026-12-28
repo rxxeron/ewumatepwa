@@ -16,27 +16,37 @@ class OnboardingOverlay extends StatelessWidget {
     this.onComplete,
   });
 
+  /// Done when no tips are on screen, for pop-ups that must not cover them.
+  static Future<void> get closed => _open ?? Future.value();
+  static Future<void>? _open;
+
+  /// Tips being shown now: a screen that redraws must not stack a second copy.
+  static final _showing = <String>{};
+
   static void show({
     required BuildContext context,
     required String featureKey,
     required List<OnboardingStep> steps,
     VoidCallback? onComplete,
   }) async {
-    final tutorialService = TutorialService();
-    if (await tutorialService.hasSeen(featureKey)) return;
+    if (!_showing.add(featureKey)) return;
+    try {
+      if (await TutorialService().hasSeen(featureKey)) return;
+      if (!context.mounted) return;
 
-    if (!context.mounted) return;
-
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      barrierColor: Colors.black.withValues(alpha: 0.8),
-      builder: (context) => OnboardingOverlay(
-        featureKey: featureKey,
-        steps: steps,
-        onComplete: onComplete,
-      ),
-    );
+      await (_open = showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        barrierColor: Colors.black.withValues(alpha: 0.8),
+        builder: (context) => OnboardingOverlay(
+          featureKey: featureKey,
+          steps: steps,
+          onComplete: onComplete,
+        ),
+      ));
+    } finally {
+      _showing.remove(featureKey);
+    }
   }
 
   @override
@@ -67,6 +77,23 @@ class _OnboardingDialogBody extends StatefulWidget {
 class _OnboardingDialogBodyState extends State<_OnboardingDialogBody> {
   final PageController _pageController = PageController();
   int _currentStep = 0;
+  bool _finished = false;
+
+  /// Closes the dialog once: a second quick tap would close the screen under it.
+  Future<void> _finish() async {
+    if (_finished) return;
+    _finished = true;
+    await TutorialService().markAsSeen(widget.featureKey);
+    if (!mounted) return;
+    Navigator.pop(context);
+    widget.onComplete?.call();
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -151,9 +178,7 @@ class _OnboardingDialogBodyState extends State<_OnboardingDialogBody> {
                                 curve: Curves.easeInOut,
                               );
                             } else {
-                              await TutorialService().markAsSeen(widget.featureKey);
-                              if (context.mounted) Navigator.pop(context);
-                              widget.onComplete?.call();
+                              await _finish();
                             }
                           },
                           style: ElevatedButton.styleFrom(
@@ -176,9 +201,7 @@ class _OnboardingDialogBodyState extends State<_OnboardingDialogBody> {
                       const SizedBox(height: 8),
                       GestureDetector(
                         onTap: () async {
-                          await TutorialService().markAsSeen(widget.featureKey);
-                          if (context.mounted) Navigator.pop(context);
-                          widget.onComplete?.call();
+                          await _finish();
                         },
                         child: Text(
                           'Skip',

@@ -25,14 +25,12 @@ class CourseBrowserScreen extends ConsumerStatefulWidget {
 }
 
 class _CourseBrowserScreenState extends ConsumerState<CourseBrowserScreen> {
-  late ScrollController _scrollController;
   Timer? _refreshTimer;
   Timer? _searchDebounce;
 
   @override
   void initState() {
     super.initState();
-    _scrollController = ScrollController()..addListener(_onScroll);
     // No polling: this screen's data is local and updates when the sync engine pulls a change.
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -51,7 +49,6 @@ class _CourseBrowserScreenState extends ConsumerState<CourseBrowserScreen> {
 
   @override
   void dispose() {
-    _scrollController.dispose();
     _refreshTimer?.cancel();
     _searchDebounce?.cancel();
     ScreenProtectionService.disableProtection();
@@ -65,12 +62,6 @@ class _CourseBrowserScreenState extends ConsumerState<CourseBrowserScreen> {
         ref.read(courseSearchQueryProvider.notifier).state = val;
       }
     });
-  }
-
-  void _onScroll() {
-    if (_scrollController.position.pixels >= _scrollController.position.maxScrollExtent - 200) {
-      ref.read(paginatedCoursesProvider.notifier).loadMore();
-    }
   }
 
   @override
@@ -256,8 +247,8 @@ class _CourseBrowserScreenState extends ConsumerState<CourseBrowserScreen> {
                       children: [
                         Text(
                           isUpcoming
-                              ? 'Upcoming: ${CourseUtils.cleanSemester(targetSem)}'
-                              : 'Active: ${CourseUtils.cleanSemester(targetSem)}',
+                              ? 'Upcoming: ${CourseUtils.prettifySemesterCode(targetSem)}'
+                              : 'Active: ${CourseUtils.prettifySemesterCode(targetSem)}',
                           style: GoogleFonts.sora(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13),
                         ),
                         Text(
@@ -286,7 +277,6 @@ class _CourseBrowserScreenState extends ConsumerState<CourseBrowserScreen> {
                 ref.invalidate(browserAvailableCoursesProvider);
                 ref.invalidate(userEnrollmentsProvider);
                 ref.invalidate(courseSearchResultProvider);
-                ref.read(paginatedCoursesProvider.notifier).build();
               },
               color: AppColors.primaryCyan,
               backgroundColor: AppColors.surfaceNavyBlue,

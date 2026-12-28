@@ -100,7 +100,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> with SingleTickerProv
       final newStatus = !task.isCompleted;
       await ref.read(taskRepositoryProvider).updateTaskStatus(user.id, task.id, newStatus);
       TelemetryService.trackEvent(newStatus ? 'task_completed' : 'task_reopened');
-      ref.invalidate(allTasksStreamProvider);
+      if (mounted) ref.invalidate(allTasksStreamProvider);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -648,7 +648,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> with SingleTickerProv
                       if (user != null) {
                         try {
                           await ref.read(taskRepositoryProvider).deleteTask(user.id, task.id);
-                          ref.invalidate(allTasksStreamProvider);
+                          if (mounted) ref.invalidate(allTasksStreamProvider);
                         } catch (e) {
                           if (mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(

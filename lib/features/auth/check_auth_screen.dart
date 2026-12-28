@@ -196,9 +196,10 @@ class _ErrorView extends ConsumerWidget {
                   ],
                 ),
               );
-              if (confirmed == true) {
+              if (confirmed == true && context.mounted) {
+                final db = ref.read(appDatabaseProvider);
                 await ref.read(cacheServiceProvider).clearAll();
-                await ref.read(appDatabaseProvider).clearUserData();
+                await db.clearUserData();
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(content: Text('Cache cleared. Restarting...')),
@@ -232,7 +233,7 @@ class _ErrorView extends ConsumerWidget {
                   ],
                 ),
               );
-              if (confirmed == true) {
+              if (confirmed == true && context.mounted) {
                 await ref.read(authRepositoryProvider).signOut();
                 if (context.mounted) context.go('/login');
               }

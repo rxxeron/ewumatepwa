@@ -100,7 +100,8 @@ class _SemesterSummaryScreenState extends ConsumerState<SemesterSummaryScreen>
         elevation: 0,
         centerTitle: true,
         bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(48),
+          // The tab bar (48) with its padding (8) and border (2).
+          preferredSize: const Size.fromHeight(58),
           child: Container(
             margin: const EdgeInsets.symmetric(horizontal: 16),
             decoration: BoxDecoration(

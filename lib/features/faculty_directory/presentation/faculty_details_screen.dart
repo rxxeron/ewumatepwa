@@ -124,7 +124,7 @@ class _FacultyDetailsScreenState extends ConsumerState<FacultyDetailsScreen> wit
         );
       },
     ).then((success) {
-      if (success == true) {
+      if (success == true && mounted) {
         ref.invalidate(approvedOfficeHoursProvider(widget.faculty.shortName));
       }
     });

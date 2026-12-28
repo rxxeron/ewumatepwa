@@ -34,7 +34,7 @@ class _ReminderSettingsScreenState extends ConsumerState<ReminderSettingsScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _loadEnrolledCourses();
+      if (mounted) _loadEnrolledCourses();
     });
   }
 
@@ -128,6 +128,7 @@ class _ReminderSettingsScreenState extends ConsumerState<ReminderSettingsScreen>
       }
 
       // 3. Fallback to profile.enrolledSections only if still empty
+      if (!mounted) return;
       if (coursesSet.isEmpty) {
         final profile = ref.read(userProfileProvider).value;
         if (profile != null) {
@@ -631,7 +632,7 @@ class _ReminderSettingsScreenState extends ConsumerState<ReminderSettingsScreen>
       context: context,
       initialMinutes: _currentOffsets[index],
     );
-    if (result != null) {
+    if (result != null && mounted) {
       final updated = List<int>.from(_currentOffsets);
       updated[index] = result;
       updated.add(30);
