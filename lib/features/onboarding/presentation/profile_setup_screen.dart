@@ -75,6 +75,7 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
     final picked = await picker.pickImage(source: ImageSource.gallery, imageQuality: 60);
     if (picked != null) {
       final bytes = await picked.readAsBytes();
+      if (!mounted) return;
       setState(() {
         _imageFile = picked;
         _imageBytes = bytes;
@@ -94,6 +95,7 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
     if (!_formKey.currentState!.validate()) return;
 
     setState(() => _isSaving = true);
+    final repo = ref.read(onboardingRepositoryProvider);
 
     try {
       final user = Supabase.instance.client.auth.currentUser;
@@ -104,7 +106,7 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
         photoUrl = await _storageService.uploadProfileImage(_imageFile!, user.id);
       }
 
-      await ref.read(onboardingRepositoryProvider).saveProfileDetails(
+      await repo.saveProfileDetails(
             fullName: _nameController.text.trim(),
             nickname: _nickController.text.trim(),
             studentId: _idController.text.trim(),

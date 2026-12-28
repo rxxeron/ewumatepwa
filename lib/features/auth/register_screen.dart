@@ -98,7 +98,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     setState(() => _loading = true);
     try {
       await ref.read(authRepositoryProvider).signInWithGoogle();
-      if (kIsWeb) return; // Browser is navigating to Google OAuth
+      if (kIsWeb || !mounted) return; // Web: the browser is navigating to Google OAuth
       ref.invalidate(profileProvider);
       if (mounted) {
         context.go('/');
@@ -340,7 +340,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                 ));
                               }
                             } finally {
-                              setDialogState(() => isVerifying = false);
+                              if (dialogContext.mounted) setDialogState(() => isVerifying = false);
                             }
                           },
                     style: ElevatedButton.styleFrom(

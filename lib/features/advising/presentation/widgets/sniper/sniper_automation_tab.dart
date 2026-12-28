@@ -92,7 +92,7 @@ class SniperAutomationTab extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               Text(
-                'Queues your advising start time & $combosCount ranked combination(s). No Student ID or credentials are stored in the database.',
+                'Queues your advising start time & $combosCount ranked combination(s). Your Student ID and encrypted portal password are stored with the plan so the server can sign in for you.',
                 style: EwuText.caption(colors.textSecondary),
               ),
               const Divider(height: 18),

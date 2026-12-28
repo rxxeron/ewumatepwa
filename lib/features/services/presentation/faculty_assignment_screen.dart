@@ -409,6 +409,7 @@ class _FacultyAssignmentScreenState extends ConsumerState<FacultyAssignmentScree
 
       if (file != null) {
         final bytes = await file.readAsBytes();
+        if (!mounted) return;
         setState(() {
           _proofBytes = bytes;
           _proofFileName = file.name;
@@ -426,6 +427,7 @@ class _FacultyAssignmentScreenState extends ConsumerState<FacultyAssignmentScree
       final image = await picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
       if (image != null) {
         final bytes = await image.readAsBytes();
+        if (!mounted) return;
         setState(() {
           _proofBytes = bytes;
           _proofFileName = image.name;
@@ -594,7 +596,7 @@ class _FacultyAssignmentScreenState extends ConsumerState<FacultyAssignmentScree
               availableCourseCodes: _availableCourseCodes,
               courseSectionsMap: _courseSectionsMap,
             );
-            if (res != null) {
+            if (res != null && mounted) {
               setState(() {
                 _selectedCourseCode = res['code'];
                 _selectedSectionNumber = res['section'] ?? '1';

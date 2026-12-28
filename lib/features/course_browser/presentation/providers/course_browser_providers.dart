@@ -42,48 +42,6 @@ class CourseBrowserFilter {
 
 final courseBrowserFilterProvider = StateProvider<CourseBrowserFilter>((ref) => CourseBrowserFilter());
 
-class PaginatedCoursesNotifier extends AsyncNotifier<List<CourseMetadata>> {
-  int _offset = 0;
-  final int _limit = 50;
-  bool _hasMore = true;
-
-  @override
-  Future<List<CourseMetadata>> build() async {
-    _offset = 0;
-    _hasMore = true;
-    return ref.watch(courseRepositoryProvider).getAllCourses(offset: _offset, limit: _limit);
-  }
-
-  Future<void> loadMore() async {
-    if (!_hasMore || state.isLoading || state.isRefreshing) return;
-
-    // ignore: invalid_use_of_internal_member
-    state = const AsyncLoading<List<CourseMetadata>>().copyWithPrevious(state);
-    
-    try {
-      _offset += _limit;
-      final activeSem = await ref.read(currentSemesterCodeProvider.future);
-      if (activeSem == null) return;
-      
-      final newPage = await ref.read(courseRepositoryProvider).getSemesterCourses(activeSem);
-      
-      if (newPage.length < _limit) {
-        _hasMore = false;
-      }
-
-      state = AsyncData([...state.value ?? [], ...newPage]);
-    } catch (e, st) {
-      state = AsyncError(e, st);
-    }
-  }
-
-  bool get hasMore => _hasMore;
-}
-
-final paginatedCoursesProvider = AsyncNotifierProvider<PaginatedCoursesNotifier, List<CourseMetadata>>(
-  PaginatedCoursesNotifier.new,
-);
-
 final courseSearchResultProvider = FutureProvider<List<CourseMetadata>>((ref) async {
   final query = ref.watch(courseSearchQueryProvider).trim();
   final repo = ref.watch(courseRepositoryProvider);

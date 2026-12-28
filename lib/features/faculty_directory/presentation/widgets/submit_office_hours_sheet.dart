@@ -79,7 +79,7 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
         allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png'],
       );
 
-      if (file != null) {
+      if (file != null && mounted) {
         setState(() {
           _selectedFile = file;
         });
@@ -113,7 +113,7 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
         );
       },
     );
-    if (picked != null) {
+    if (picked != null && mounted) {
       setState(() {
         _slots[index]['startTime'] = picked;
       });
@@ -138,7 +138,7 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
         );
       },
     );
-    if (picked != null) {
+    if (picked != null && mounted) {
       setState(() {
         _slots[index]['endTime'] = picked;
       });

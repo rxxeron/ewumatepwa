@@ -122,7 +122,7 @@ class _UploadStudyMaterialScreenState extends ConsumerState<UploadStudyMaterialS
       type: FileType.any,
     );
 
-    if (result.isNotEmpty) {
+    if (result.isNotEmpty && mounted) {
       setState(() {
         for (var file in result) {
           final key = file.path ?? file.name;

@@ -122,7 +122,7 @@ class _AddTaskBottomSheetState extends ConsumerState<AddTaskBottomSheet> {
         );
       },
     );
-    if (picked != null) {
+    if (picked != null && mounted) {
       setState(() {
         if (isAssigned) {
           assignedDate = picked;
@@ -152,7 +152,7 @@ class _AddTaskBottomSheetState extends ConsumerState<AddTaskBottomSheet> {
         );
       },
     );
-    if (picked != null) {
+    if (picked != null && mounted) {
       setState(() {
         dueTime = picked;
       });
@@ -214,8 +214,8 @@ class _AddTaskBottomSheetState extends ConsumerState<AddTaskBottomSheet> {
           semesterCode: ref.read(currentSemesterCodeProvider).value,
         );
         await taskRepo.updateTask(user!.id, updatedTask);
-        ref.invalidate(allTasksStreamProvider);
         if (mounted) {
+          ref.invalidate(allTasksStreamProvider);
           Navigator.pop(context, true);
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -239,9 +239,8 @@ class _AddTaskBottomSheetState extends ConsumerState<AddTaskBottomSheet> {
         );
 
         await taskRepo.createTask(user!.id, newTask);
-        ref.invalidate(allTasksStreamProvider);
-
         if (mounted) {
+          ref.invalidate(allTasksStreamProvider);
           Navigator.pop(context, true);
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(

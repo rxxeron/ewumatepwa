@@ -61,19 +61,18 @@ class DashboardRepository {
     final dateStr = DateFormat('yyyy-MM-dd').format(date);
     final dayName = DateFormat('EEEE').format(date);
 
-    // Determine student track (PHRM/LAW vs Standard)
-    final programName = track?.toUpperCase() ?? '';
-    final bool isBiSemester = programName.contains('PHRM') ||
-        programName.contains('LAW') ||
-        programName.contains('LLB') ||
-        programName.contains('BI');
+    // Track: graduate students read their own calendar; PHRM/LAW also read
+    // the undergraduate one (they can take hybrid courses).
+    final normTrack = CourseUtils.normalizeTrack(track);
+    final bool isBiSemester = normTrack == 'bi_semester';
+    final baseTrack = normTrack.startsWith('graduate') ? normTrack : 'tri_semester';
 
     {
       // 1. Fetch relevant track configuration
       final standardTable = CourseUtils.semesterTable(
         'calendar',
         semesterCode,
-        cycleType: 'tri_semester',
+        cycleType: baseTrack,
       );
       
       // Professional calendar is ONLY needed for PHRM/LLB students (who can take hybrid courses)
@@ -102,7 +101,7 @@ class DashboardRepository {
           return open.take(10).toList();
         }),
         // [5, 6] Classes End/Start Dates
-        _getCachedActiveSemesterDates('tri_semester'),
+        _getCachedActiveSemesterDates(baseTrack),
         _getCachedActiveSemesterDates('bi_semester'),
       ]);
 
@@ -474,10 +473,9 @@ class DashboardRepository {
 
     try {
       // Determine track
-      final programName = track?.toUpperCase() ?? '';
-      final bool isBiSemester = programName.contains('PHRM') ||
-          programName.contains('LAW') ||
-          programName.contains('LLB');
+      final normTrack = CourseUtils.normalizeTrack(track);
+      final bool isBiSemester = normTrack == 'bi_semester';
+      final baseTrack = normTrack.startsWith('graduate') ? normTrack : 'tri_semester';
 
       String? standardTable;
       String? phrmTable;
@@ -486,7 +484,7 @@ class DashboardRepository {
         standardTable = CourseUtils.semesterTable(
           'calendar',
           semesterCode,
-          cycleType: 'tri_semester',
+          cycleType: baseTrack,
         );
       } else {
         phrmTable = CourseUtils.semesterTable(
@@ -505,7 +503,7 @@ class DashboardRepository {
         phrmTable != null
             ? _local.calendarEvents(phrmTable, from: startDateStr, to: endDateStr)
             : Future.value(<Map<String, dynamic>>[]),
-        _getCachedActiveSemesterDates('tri_semester'),
+        _getCachedActiveSemesterDates(baseTrack),
         _getCachedActiveSemesterDates('bi_semester'),
       ]);
 

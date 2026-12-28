@@ -225,7 +225,7 @@ class _AddManualClassSheetState extends State<AddManualClassSheet> {
                             context: context,
                             initialTime: _selectedStartTime ?? const TimeOfDay(hour: 10, minute: 0),
                           );
-                          if (t != null) {
+                          if (t != null && mounted) {
                             setState(() {
                               _selectedStartTime = t;
                               final hr = t.hourOfPeriod == 0 ? 12 : t.hourOfPeriod;

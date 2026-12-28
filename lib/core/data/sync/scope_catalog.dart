@@ -141,7 +141,7 @@ class ScopeCatalog {
         return semesterTables.contains(t) ? [ScopeTable(t)] : const [];
       case 'calendar':
         return [
-          for (final t in ['calendar_$arg', 'calendar_${arg}_phrm_llb'])
+          for (final t in ['calendar_$arg', 'calendar_${arg}_phrm_llb', 'calendar_${arg}_grad', 'calendar_${arg}_mphrm_llm'])
             if (semesterTables.contains(t)) ScopeTable(t, style: PullStyle.full),
         ];
     }
@@ -150,7 +150,7 @@ class ScopeCatalog {
 
   /// Semester key of a row, for the indexed `synced_rows.semester` column.
   static String? semesterOf(String localTable, Map<String, dynamic> row) {
-    final m = RegExp(r'^(?:courses|calendar)_([a-z]+\d{4})(?:_phrm_llb)?$').firstMatch(localTable);
+    final m = RegExp(r'^(?:courses|calendar)_([a-z]+\d{4})(?:_phrm_llb|_grad|_mphrm_llm)?$').firstMatch(localTable);
     if (m != null) return m.group(1);
     final s = row['semester_code'] ?? row['semester'];
     if (s is String && s.isNotEmpty) return normSemester(s);
@@ -168,7 +168,7 @@ class ScopeCatalog {
     if (kept(lockTables)) return 'locks';
     if (kept(facultyTables)) return 'faculty';
     if (kept(reviewTables)) return 'reviews';
-    final m = RegExp(r'^(courses|calendar)_([a-z]+\d{4})(?:_phrm_llb)?$').firstMatch(localTable);
+    final m = RegExp(r'^(courses|calendar)_([a-z]+\d{4})(?:_phrm_llb|_grad|_mphrm_llm)?$').firstMatch(localTable);
     if (m == null) return null;
     return m.group(1) == 'courses' ? coursesScope(m.group(2)!) : calendarScope(m.group(2)!);
   }

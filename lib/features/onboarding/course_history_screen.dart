@@ -127,9 +127,7 @@ class _CourseHistoryScreenState extends ConsumerState<CourseHistoryScreen> {
         _currentIndex = nextIndex;
         _currentSemester = nextSem;
         _searchQuery = "";
-        final cleanRunning = _runningSemester.trim().toLowerCase();
-        final cleanNext = nextSem.trim().toLowerCase();
-        _isCurrentSemester = (cleanNext == cleanRunning);
+        _isCurrentSemester = CourseUtils.cleanSemester(nextSem) == CourseUtils.cleanSemester(_runningSemester);
         _catalog = [];
       });
       await _loadCatalog();
@@ -192,8 +190,8 @@ class _CourseHistoryScreenState extends ConsumerState<CourseHistoryScreen> {
         }
       }
 
-      await ref
-          .read(onboardingRepositoryProvider)
+      final repo = ref.read(onboardingRepositoryProvider);
+      await repo
           .saveCourseHistory(
             _history,
             enrolledIds,
@@ -202,7 +200,7 @@ class _CourseHistoryScreenState extends ConsumerState<CourseHistoryScreen> {
           );
 
       if (!widget.isEditMode) {
-        await ref.read(onboardingRepositoryProvider).completeOnboarding();
+        await repo.completeOnboarding();
       }
 
       if (mounted) {
@@ -234,17 +232,14 @@ class _CourseHistoryScreenState extends ConsumerState<CourseHistoryScreen> {
   Future<void> _loadInitialData() async {
     setState(() => _profileLoading = true);
     try {
-      final config = await ref
-          .read(onboardingRepositoryProvider)
-          .getActiveSemesterConfig();
+      final repo = ref.read(onboardingRepositoryProvider);
+      final config = await repo.getActiveSemesterConfig();
       final semesterType = config['track']?.toString() ?? 'tri_semester';
       final results = await Future.wait<dynamic>([
-        ref
-            .read(onboardingRepositoryProvider)
-            .getAllSemesters(semesterType: semesterType),
-        ref.read(onboardingRepositoryProvider).fetchUserProfile(),
-        ref.read(onboardingRepositoryProvider).fetchCompletedCourses(),
-        ref.read(onboardingRepositoryProvider).fetchActiveEnrollments(),
+        repo.getAllSemesters(semesterType: semesterType),
+        repo.fetchUserProfile(),
+        repo.fetchCompletedCourses(),
+        repo.fetchActiveEnrollments(),
       ]);
 
       final allSems = results[0] as List<String>;
@@ -284,7 +279,7 @@ class _CourseHistoryScreenState extends ConsumerState<CourseHistoryScreen> {
 
             if (!_history.containsKey(sem)) _history[sem] = {};
 
-            if (sem.toLowerCase() == _runningSemester.toLowerCase()) {
+            if (sem == CourseUtils.cleanSemester(_runningSemester)) {
               final selectionKey = sectionNum.isNotEmpty ? "${code}_Sec$sectionNum" : code;
               _history[sem]![selectionKey] = "Ongoing";
               if (sectionId.isNotEmpty) {
@@ -363,7 +358,7 @@ class _CourseHistoryScreenState extends ConsumerState<CourseHistoryScreen> {
 
           final isForcedSummer = programName.contains("pharmacy") && (_admittedSemester?.toLowerCase().contains('summer') ?? false);
 
-          if (!isForcedSummer && semesterType == 'bi_semester' && (_admittedSemester?.toLowerCase().contains('summer') ?? false)) {
+          if (!isForcedSummer && CourseUtils.isBiTrack(semesterType) && (_admittedSemester?.toLowerCase().contains('summer') ?? false)) {
             final yearMatch = RegExp(r'\d{4}').firstMatch(_admittedSemester!);
             final year = yearMatch?.group(0) ?? '2026';
             _admittedSemester = 'Spring$year';
@@ -413,7 +408,7 @@ class _CourseHistoryScreenState extends ConsumerState<CourseHistoryScreen> {
             _allSemesters = _allSemesters.sublist(0, runIdx + 1);
           }
 
-          if (semesterType == 'bi_semester') {
+          if (CourseUtils.isBiTrack(semesterType)) {
             if (!isFallAdmitted) {
               _allSemesters = _allSemesters.where((s) => !s.toLowerCase().contains('summer')).toList();
             } else {
@@ -546,8 +541,10 @@ class _CourseHistoryScreenState extends ConsumerState<CourseHistoryScreen> {
     final sectionRaw = (course['section'] ?? '').toString();
     final selectionKey = _isCurrentSemester ? "${code}_Sec$sectionRaw" : code;
 
+    final cleanCurrent = CourseUtils.cleanSemester(_currentSemester ?? '');
+
     for (final sem in _history.keys) {
-      if (sem == _currentSemester) continue;
+      if (sem == cleanCurrent) continue;
       final semCourses = _history[sem]!;
       for (final prevKey in semCourses.keys) {
         final baseCode = prevKey.contains('_Sec')
@@ -575,13 +572,13 @@ class _CourseHistoryScreenState extends ConsumerState<CourseHistoryScreen> {
       }
     }
 
-    final cleanCurrent = CourseUtils.cleanSemester(_currentSemester ?? '');
     final currentMap = _history[cleanCurrent] ?? {};
 
     if (currentMap.containsKey(selectionKey)) {
       setState(() {
         currentMap.remove(selectionKey);
         _selectedSectionIds.remove(selectionKey);
+        _selectedCoursesMetadata.remove(selectionKey);
       });
       return;
     }
@@ -623,6 +620,7 @@ class _CourseHistoryScreenState extends ConsumerState<CourseHistoryScreen> {
       for (final k in existingKeys) {
         currentMap.remove(k);
         _selectedSectionIds.remove(k);
+        _selectedCoursesMetadata.remove(k);
       }
     }
 
@@ -634,7 +632,7 @@ class _CourseHistoryScreenState extends ConsumerState<CourseHistoryScreen> {
         courseCode: code,
         currentSemester: _currentSemester ?? '',
       );
-      if (g == null) return;
+      if (g == null || !mounted) return;
       grade = g;
     }
 
@@ -761,7 +759,7 @@ class _CourseHistoryScreenState extends ConsumerState<CourseHistoryScreen> {
                           courseCode: code,
                           currentSemester: _currentSemester ?? '',
                         );
-                        if (newGrade != null) {
+                        if (newGrade != null && mounted) {
                           setState(() {
                             final cleanCurrent = CourseUtils.cleanSemester(_currentSemester ?? '');
                             _history[cleanCurrent]?[key] = newGrade;

@@ -208,4 +208,66 @@ void main() {
     expect((await db.getRows('my_faculty_reviews')).single['id'], 'r1');
     expect((await db.getRows('faculty_reviews')).single['id'], 'r2');
   });
+
+  test('signing out while a sync runs does not fail when that run ends', () async {
+    server.write(userScope, 'tasks', 't1', {'id': 't1', 'title': 'a'});
+    final run = engine.sync();
+    await engine.dispose();
+    expect((await run).ok, isTrue);
+  });
+
+  group('requests side by side', () {
+    // A first sync over a phone connection: 120 ms for each request.
+    Future<(Duration, FakeSyncServer, List<int>)> firstSync(int parallel) async {
+      final server = FakeSyncServer()..latency = const Duration(milliseconds: 120);
+      server.write('meta', 'active_semester', 'tri_semester', {'track': 'tri_semester', 'current_semester_code': 'fall2026'});
+      for (final t in ['profiles', 'enrollments', 'completed_courses', 'tasks']) {
+        server.write(userScope, t, '$t-1', {'id': '$t-1', 'user_id': uid});
+      }
+      for (final t in ['faculty', 'reviews', 'locks', 'reference']) {
+        server.versions[t] = 1;
+      }
+      server.write('courses:fall2026', 'courses_fall2026', 'c1', {'id': 'c1', 'course_code': 'CSE101'});
+      server.write('calendar:fall2026', 'calendar_fall2026', 'd1', {'id': 'd1', 'title': 'x'});
+      final db = AppDatabase(NativeDatabase.memory());
+      final engine = SyncEngine(
+        db: db, api: server, outbox: Outbox(db), executor: FakeExecutor(server, userScope), userId: uid,
+        pickSemesters: (_, __) async => {'fall2026'}, maxParallel: parallel,
+      );
+      final clock = Stopwatch()..start();
+      final r = await engine.sync();
+      clock.stop();
+      expect(r.ok, isTrue);
+      final counts = [
+        for (final t in ['active_semester', 'profiles', 'enrollments', 'completed_courses', 'tasks', 'courses_fall2026', 'calendar_fall2026'])
+          (await db.getRows(t)).length,
+      ];
+      await engine.dispose();
+      await db.close();
+      return (clock.elapsed, server, counts);
+    }
+
+    test('same data, much less waiting, never more than the limit', () async {
+      final (slow, one, a) = await firstSync(1);
+      final (fast, four, b) = await firstSync(4);
+      printOnFailure('one at a time: $slow, four at a time: $fast');
+      // ignore: avoid_print
+      print('first sync, ${one.pulls} requests: ${slow.inMilliseconds} ms -> ${fast.inMilliseconds} ms');
+      expect(b, a);
+      expect(a, everyElement(1));
+      expect(four.pulls, one.pulls);
+      expect(one.maxOpen, 1);
+      expect(four.maxOpen, 4);
+      expect(fast.inMilliseconds, lessThan(slow.inMilliseconds ~/ 2));
+    });
+
+    test('a request that fails gives its place to the next', () async {
+      server.write(userScope, 'tasks', 't1', {'id': 't1', 'title': 'a'});
+      server.offline = true;
+      expect((await engine.sync()).ok, isFalse);
+      server.offline = false;
+      expect((await engine.sync()).ok, isTrue);
+      expect((await tasks()).length, 1);
+    });
+  });
 }

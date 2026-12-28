@@ -172,7 +172,7 @@ class _DegreeProgressScreenState extends ConsumerState<DegreeProgressScreen> {
             final String programName = programDetailsAsync.value?['name'] ?? profile.programCode ?? 'Undergraduate Program';
 
             final academicState = ref.watch(academicStateProvider).value;
-            final String currentTrack = academicState?.track == 'bi_semester' ? 'Bi-Semester Track' : 'Tri-Semester Track';
+            final String currentTrack = (academicState?.track ?? '').startsWith('graduate') ? 'Graduate Track' : CourseUtils.isBiTrack(academicState?.track) ? 'Bi-Semester Track' : 'Tri-Semester Track';
             final String? runningSemesterCode = academicState?.currentSemesterCode;
             final String? upcomingSemesterCode = academicState?.nextSemesterCode;
 
@@ -193,7 +193,7 @@ class _DegreeProgressScreenState extends ConsumerState<DegreeProgressScreen> {
             final double creditsRemaining = (requiredCredits - earnedCredits).clamp(0.0, requiredCredits);
 
             // Accurate remaining semesters based on degree curriculum
-            final int totalDegreeSemesters = academicState?.track == 'bi_semester' ? 8 : 12;
+            final int totalDegreeSemesters = CourseUtils.isBiTrack(academicState?.track) ? 8 : 12;
             final int remainingSemesters = (totalDegreeSemesters - semestersCount).clamp(0, totalDegreeSemesters);
 
             final double actualCgpa = profile.cgpa ?? 0.0;

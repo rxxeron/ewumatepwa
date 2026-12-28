@@ -25,6 +25,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   Future<void> _login() async {
     setState(() => _loading = true);
+    // The router can close this screen as soon as sign-in succeeds.
+    final container = ProviderScope.containerOf(context, listen: false);
     try {
       if (_emailController.text.isEmpty || _passwordController.text.isEmpty) {
         throw const AuthException("Please enter email and password");
@@ -33,7 +35,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         _emailController.text.trim(),
         _passwordController.text,
       );
-      ref.invalidate(profileProvider);
+      container.invalidate(profileProvider);
       
       if (mounted) {
         context.go('/');
@@ -54,10 +56,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   Future<void> _googleLogin() async {
     setState(() => _loading = true);
+    final container = ProviderScope.containerOf(context, listen: false);
     try {
       await ref.read(authRepositoryProvider).signInWithGoogle();
       if (kIsWeb) return; // Browser is navigating to Google OAuth
-      ref.invalidate(profileProvider);
+      container.invalidate(profileProvider);
       if (mounted) {
         context.go('/');
       }

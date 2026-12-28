@@ -78,7 +78,7 @@ class _FacultyReviewsTabState extends ConsumerState<FacultyReviewsTab> {
         existingReview: targetReview,
       ),
     ).then((result) {
-      if (result == true) {
+      if (result == true && mounted) {
         ref.invalidate(facultyApprovedReviewsProvider(widget.faculty.shortName));
         ref.invalidate(facultyMyReviewsProvider(widget.faculty.shortName));
       }

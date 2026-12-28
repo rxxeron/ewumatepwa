@@ -15,37 +15,8 @@ class GoalInputGrid extends ConsumerWidget {
     required this.currentMarksAsync,
   });
 
-  double _getDynamicRequiredMarksFallback(String grade, String policy) {
-    if (policy == 'legacy') {
-      switch (grade) {
-        case 'A+': return 80;
-        case 'A': return 75;
-        case 'A-': return 70;
-        case 'B+': return 65;
-        case 'B': return 60;
-        case 'B-': return 55;
-        case 'C+': return 50;
-        case 'C': return 45;
-        case 'C-': return 40;
-        case 'D+': return 35;
-        case 'D': return 30;
-        default: return 0;
-      }
-    } else {
-      switch (grade) {
-        case 'A+': return 80;
-        case 'A': return 75;
-        case 'A-': return 70;
-        case 'B+': return 65;
-        case 'B': return 60;
-        case 'B-': return 55;
-        case 'C+': return 50;
-        case 'C': return 45;
-        case 'D': return 40;
-        default: return 0;
-      }
-    }
-  }
+  double _getDynamicRequiredMarksFallback(String grade, String policy) =>
+      GradeHelper.minMarksFor(grade, policy);
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

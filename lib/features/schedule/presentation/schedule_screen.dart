@@ -123,6 +123,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                   icon: const Icon(Icons.cloud_sync_rounded, color: AppColors.primaryCyan),
                   onPressed: () async {
                     await context.push('/portal-sync');
+                    if (!mounted) return;
                     ref.invalidate(currentSemesterCodeProvider);
                     if (_semesterCode != null) {
                       _loadDataForSemester(_semesterCode!);
@@ -182,6 +183,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                         },
                         onSyncRoutine: () async {
                           await context.push('/portal-sync');
+                    if (!mounted) return;
                           ref.invalidate(currentSemesterCodeProvider);
                           if (_semesterCode != null) {
                             _loadDataForSemester(_semesterCode!);

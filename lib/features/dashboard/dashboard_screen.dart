@@ -134,7 +134,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         ),
       ),
     ).then((result) {
-      if (result == true) {
+      if (result == true && mounted) {
         _controller.refreshDashboard(ref: ref);
       }
     });

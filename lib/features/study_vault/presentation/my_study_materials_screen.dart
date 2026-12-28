@@ -50,13 +50,14 @@ class _MyStudyMaterialsScreenState extends ConsumerState<MyStudyMaterialsScreen>
       fileTypeBadge: MyStudyMaterialCard.buildFileTypeBadge(item.fileName, fileType: item.fileType),
     );
 
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
 
     setState(() => _isSubmitting = true);
 
     try {
       final repository = ref.read(studyVaultRepositoryProvider);
       await repository.deleteOrRequestRemoval(item);
+      if (!mounted) return;
 
       // Refresh providers
       ref.invalidate(myStudyMaterialsProvider);

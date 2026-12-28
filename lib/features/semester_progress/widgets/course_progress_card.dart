@@ -1,3 +1,4 @@
+import 'package:ewumate/core/utils/grade_helper.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -106,37 +107,18 @@ class _CourseProgressCardState extends State<CourseProgressCard> {
     String grade = 'F';
     Color gradeColor = const Color(0xFFF43F5E);
 
-    if (totalObtained >= 80) {
-      grade = 'A+';
-      gradeColor = AppColors.primaryCyan;
-    } else if (totalObtained >= 75) {
-      grade = 'A';
-      gradeColor = AppColors.primaryCyan;
-    } else if (totalObtained >= 70) {
-      grade = 'A-';
-      gradeColor = AppColors.primaryCyan;
-    } else if (totalObtained >= 65) {
-      grade = 'B+';
-      gradeColor = const Color(0xFF10B981);
-    } else if (totalObtained >= 60) {
-      grade = 'B';
-      gradeColor = const Color(0xFF10B981);
-    } else if (totalObtained >= 55) {
-      grade = 'B-';
-      gradeColor = const Color(0xFFF59E0B);
-    } else if (totalObtained >= 50) {
-      grade = 'C+';
-      gradeColor = const Color(0xFFF59E0B);
-    } else if (totalObtained >= 45) {
-      grade = 'C';
-      gradeColor = const Color(0xFFF59E0B);
-    } else if (totalObtained >= 40) {
-      grade = 'D';
-      gradeColor = const Color(0xFFF43F5E);
-    } else {
-      grade = 'F';
-      gradeColor = const Color(0xFFF43F5E);
-    }
+    grade = GradeHelper.gradeForMarks(
+      totalObtained,
+      policy: GradeHelper.getPolicyForSemester(courseModel.semesterCode),
+      finalObtained: courseModel.obtFinal,
+      finalMax: courseModel.distFinal,
+    );
+    gradeColor = switch (grade[0]) {
+      'A' => AppColors.primaryCyan,
+      'B' => grade == 'B-' ? const Color(0xFFF59E0B) : const Color(0xFF10B981),
+      'C' => const Color(0xFFF59E0B),
+      _ => const Color(0xFFF43F5E),
+    };
 
     return GestureDetector(
       onTapDown: (_) => setState(() => _isPressed = true),

@@ -417,6 +417,7 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
       final name = (profile['StudentName'] ?? profile['Name'] ?? sid).toString();
       final courses = ((res['courses'] as List?) ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
 
+      if (!mounted) return;
       final wasConnected = _isConnected;
       setState(() {
         _portalProfile = profile;
@@ -578,6 +579,7 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
               creditsCompleted: _creditsCompleted,
             );
 
+      if (!mounted) return;
       final jobId = res['job_id'] as String;
       setState(() {
         _activeJobId = jobId;
@@ -592,6 +594,7 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
       );
       HapticFeedback.heavyImpact();
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _jobState = 'FAILED';
         if (!manual) _autoAdvisingOptIn = false;
@@ -604,6 +607,7 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
     if (_activeJobId == null) return;
     try {
       await ref.read(advisingSniperServiceProvider).cancelJob(_activeJobId!);
+      if (!mounted) return;
       setState(() {
         _jobState = 'CANCELLED';
         _consoleLogs.add('[USER] Automated advising cancelled.');
@@ -930,7 +934,7 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    'No Student ID or portal credentials are stored in the database.',
+                    'Pulling courses does not store your login. Saving or arming a plan does (password encrypted), so the server can register for you.',
                     style: EwuText.caption(colors.textMuted),
                   ),
                 ),

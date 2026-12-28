@@ -1,3 +1,4 @@
+import 'package:ewumate/core/utils/grade_helper.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/repositories/auth_repository.dart';
@@ -202,18 +203,12 @@ class CourseMarksController {
     return total;
   }
 
-  String getExpectedGrade(double totalMark) {
-    if (totalMark >= 80) return 'A+';
-    if (totalMark >= 75) return 'A';
-    if (totalMark >= 70) return 'A-';
-    if (totalMark >= 65) return 'B+';
-    if (totalMark >= 60) return 'B';
-    if (totalMark >= 55) return 'B-';
-    if (totalMark >= 50) return 'C+';
-    if (totalMark >= 45) return 'C';
-    if (totalMark >= 40) return 'D';
-    return 'F';
-  }
+  String getExpectedGrade(double totalMark) => GradeHelper.gradeForMarks(
+        totalMark,
+        policy: GradeHelper.getPolicyForSemester(semesterCode),
+        finalObtained: double.tryParse(obtFinalCtrl.text),
+        finalMax: double.tryParse(distFinalCtrl.text),
+      );
 
   List<AssessmentCategoryItem> getBreakdownItems() {
     return [
@@ -402,9 +397,10 @@ class CourseMarksController {
 
     final user = ref.read(currentUserProvider);
     if (user != null) {
+      final container = ProviderScope.containerOf(ref.context, listen: false);
       await ref.read(semesterProgressRepositoryProvider).saveCourseMarks(user.id, semesterCode, data);
-      RefreshUtils.refreshAcademicData(ref);
-      ref.invalidate(semesterProgressDataProvider(semesterCode));
+      RefreshUtils.refreshContainer(container);
+      container.invalidate(semesterProgressDataProvider(semesterCode));
     }
   }
 }

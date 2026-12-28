@@ -18,27 +18,33 @@ class RefreshUtils {
     } catch (_) {}
   }
 
+  /// Does nothing once the screen that owns [ref] has closed.
   static void refreshAcademicData(WidgetRef ref) {
+    if (ref.context.mounted) refreshContainer(ProviderScope.containerOf(ref.context, listen: false));
+  }
+
+  /// The same, for work that finishes after its screen may have closed.
+  static void refreshContainer(ProviderContainer container) {
     // 1. Core Profile & Academic State
-    ref.invalidate(profileProvider);
-    ref.invalidate(userProfileProvider);
-    ref.invalidate(academicStateProvider);
-    ref.invalidate(currentSemesterCodeProvider);
-    ref.invalidate(nextSemesterCodeProvider);
+    container.invalidate(profileProvider);
+    container.invalidate(userProfileProvider);
+    container.invalidate(academicStateProvider);
+    container.invalidate(currentSemesterCodeProvider);
+    container.invalidate(nextSemesterCodeProvider);
 
     // 2. Marks & Summaries
-    ref.invalidate(currentSemesterMarksProvider);
-    ref.invalidate(allSemesterSummariesProvider);
+    container.invalidate(currentSemesterMarksProvider);
+    container.invalidate(allSemesterSummariesProvider);
     
     // 3. Analytics & Projections
-    ref.invalidate(currentAnalyticsProvider);
-    ref.invalidate(projectedCGPAProvider);
-    ref.invalidate(academicYearsFutureProvider);
-    ref.invalidate(currentYearEarnedCreditsProvider);
+    container.invalidate(currentAnalyticsProvider);
+    container.invalidate(projectedCGPAProvider);
+    container.invalidate(academicYearsFutureProvider);
+    container.invalidate(currentYearEarnedCreditsProvider);
     
     // 4. Scholarship & Goals
-    ref.invalidate(userScholarshipPolicyProvider);
-    ref.invalidate(awardedScholarshipProvider);
+    container.invalidate(userScholarshipPolicyProvider);
+    container.invalidate(awardedScholarshipProvider);
     // goalGradesProvider is a StateNotifier, usually updated manually, 
     // but its internal listener will fire on currentSemesterMarksProvider refresh.
   }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
@@ -54,6 +55,7 @@ class SyncEngine {
     required this.userId,
     SemesterPicker? pickSemesters,
     this.pageSize = 1000,
+    this.maxParallel = 4,
   }) : pickSemesters = pickSemesters ?? defaultSemesterPicker;
 
   Future<SyncReport>? _running;
@@ -67,6 +69,11 @@ class SyncEngine {
   Stream<bool> get busy => _busy.stream;
   bool get isRunning => _running != null;
 
+  /// Signing out disposes the engine while a run may still be finishing.
+  static void _emit<T>(StreamController<T> c, T event) {
+    if (!c.isClosed) c.add(event);
+  }
+
   List<String> get fixedScopes => [
         'meta',
         ScopeCatalog.userScope(userId),
@@ -77,6 +84,31 @@ class SyncEngine {
         'reviews',
       ];
 
+  /// Requests in flight at once: enough to hide the waiting, few enough for a
+  /// weak connection and for the server when many phones sync together.
+  final int maxParallel;
+  int _inFlight = 0;
+  final _waiting = Queue<Completer<void>>();
+
+  Future<T> _limited<T>(Future<T> Function() request) async {
+    if (_inFlight >= maxParallel) {
+      final turn = Completer<void>();
+      _waiting.add(turn);
+      await turn.future; // the finished request hands its place over
+    } else {
+      _inFlight++;
+    }
+    try {
+      return await request();
+    } finally {
+      if (_waiting.isEmpty) {
+        _inFlight--;
+      } else {
+        _waiting.removeFirst().complete();
+      }
+    }
+  }
+
   Future<SyncReport> sync({bool force = false}) {
     final running = _running;
     if (running != null) {
@@ -86,10 +118,10 @@ class SyncEngine {
     }
     final f = _loop(force);
     _running = f;
-    _busy.add(true);
+    _emit(_busy, true);
     return f.whenComplete(() {
       _running = null;
-      _busy.add(false);
+      _emit(_busy, false);
     });
   }
 
@@ -114,7 +146,7 @@ class SyncEngine {
       rejected = flush.rejected;
       if (flush.stoppedEarly) {
         final r = SyncReport(finishedAt: DateTime.now(), offline: true, outboxSent: sent, outboxRejected: rejected);
-        _reports.add(r);
+        _emit(_reports, r);
         return r;
       }
 
@@ -135,14 +167,18 @@ class SyncEngine {
         }
       }
 
-      // meta first: the semester list depends on it.
-      for (final s in fixedScopes) {
-        await handle(s);
-      }
-      for (final sem in await pickSemesters(db, userId)) {
-        await handle(ScopeCatalog.coursesScope(sem));
-        await handle(ScopeCatalog.calendarScope(sem));
-      }
+      // Side by side: almost all of a sync is waiting for the network. meta goes
+      // first and the semesters last, because the semester list depends on them.
+      Future<void> together(Iterable<String> scopes) => Future.wait(scopes.map(handle));
+
+      await handle(fixedScopes.first);
+      await together(fixedScopes.skip(1));
+      await together([
+        for (final sem in await pickSemesters(db, userId)) ...[
+          ScopeCatalog.coursesScope(sem),
+          ScopeCatalog.calendarScope(sem),
+        ],
+      ]);
 
       final r = SyncReport(
         finishedAt: DateTime.now(),
@@ -151,7 +187,7 @@ class SyncEngine {
         outboxSent: sent,
         outboxRejected: rejected,
       );
-      _reports.add(r);
+      _emit(_reports, r);
       return r;
     } catch (e) {
       if (kDebugMode) debugPrint('[Sync] run failed: $e');
@@ -162,7 +198,7 @@ class SyncEngine {
         outboxSent: sent,
         outboxRejected: rejected,
       );
-      _reports.add(r);
+      _emit(_reports, r);
       return r;
     }
   }
@@ -184,7 +220,7 @@ class SyncEngine {
     String? since = local?.cursor;
     final tombstones = <(String, String)>[];
     if (since != null && tables.any((t) => t.style == PullStyle.delta)) {
-      final ts = await api.tombstones(scope, since);
+      final ts = await _limited(() => api.tombstones(scope, since!));
       if (ts.resync) {
         since = null; // cursor older than the purge horizon: full re-pull
       } else {
@@ -194,17 +230,18 @@ class SyncEngine {
 
     // Download everything first; apply in one transaction so a half-finished pull never shows.
     final pulled = <ScopeTable, List<Map<String, dynamic>>>{};
-    for (final t in tables) {
+    await Future.wait(tables.map((t) async {
       final full = t.style == PullStyle.full || since == null;
       final rows = <Map<String, dynamic>>[];
       String? after;
       do {
-        final page = await api.pull(scope, t.server, since: full ? null : since, after: after, limit: pageSize);
+        final page = await _limited(
+            () => api.pull(scope, t.server, since: full ? null : since, after: after, limit: pageSize));
         rows.addAll(page.rows);
         after = page.next;
       } while (after != null);
       pulled[t] = rows;
-    }
+    }));
 
     final protected = await outbox.protectedKeys();
 
