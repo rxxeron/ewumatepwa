@@ -40,6 +40,11 @@ class LocalQueries {
     return grid is Map ? Map<String, dynamic>.from(grid) : <String, dynamic>{};
   }
 
+  /// Whether the user takes any course in the semester.
+  Future<bool> isEnrolled(String userId, String semesterCode) async =>
+      (await db.getRows('enrollments', semester: normSemester(semesterCode)))
+          .any((r) => r['user_id'] == userId && r['status'] != 'dropped');
+
   /// Schedule exceptions of the user on one date or within [from]..[to] (yyyy-MM-dd, inclusive).
   Future<List<Map<String, dynamic>>> exceptions(String userId, {String? date, String? from, String? to}) async {
     final rows = await db.getRows('schedule_exceptions');
