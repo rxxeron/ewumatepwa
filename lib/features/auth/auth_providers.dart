@@ -81,9 +81,18 @@ bool computeRequiresGradeEntry({
     return true;
   }
 
-  final start = DateTime.tryParse('${active['grade_submission_start']}');
-  if (start != null && now.isAfter(start.add(const Duration(days: 1)))) {
+  if (gradeEntryOpen(active, now)) {
     return unsubmitted.any((e) => normSemester(e['semester_code'] as String?) == activeCode);
   }
   return false;
+}
+
+/// Students are asked for the current semester's grades once faculty grade
+/// submission is over: from the day after `grade_submission_deadline`
+/// (or `grade_submission_start` when no deadline is set).
+bool gradeEntryOpen(Map<String, dynamic>? active, DateTime now) {
+  if (active == null) return false;
+  final d = DateTime.tryParse('${active['grade_submission_deadline'] ?? active['grade_submission_start']}');
+  if (d == null) return false;
+  return !now.isBefore(DateTime(d.year, d.month, d.day + 1));
 }

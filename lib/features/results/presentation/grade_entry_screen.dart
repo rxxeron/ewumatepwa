@@ -1,3 +1,4 @@
+import '../../../core/utils/course_utils.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -34,9 +35,7 @@ final pendingGradesProvider = FutureProvider<List<Map<String, dynamic>>>((
 
   try {
     // 1. Fetch Active Semester configuration
-    final trackStr = (profile.track ?? '').toLowerCase();
-    final isBi = trackStr.contains('bi') || trackStr.contains('phrm') || trackStr.contains('law') || trackStr.contains('llb');
-    final track = isBi ? 'bi_semester' : 'tri_semester';
+    final track = CourseUtils.normalizeTrack(profile.track ?? profile.semesterType);
 
     final client = ref.read(supabaseClientProvider);
     final local = LocalFirst(ref.read(appDatabaseProvider), userId: user.id);
@@ -45,22 +44,14 @@ final pendingGradesProvider = FutureProvider<List<Map<String, dynamic>>>((
       where: (r) => r['track'] == track,
       server: () => client
           .from('active_semester')
-          .select('current_semester_code, next_semester_code, grade_submission_start')
+          .select('current_semester_code, next_semester_code, grade_submission_start, grade_submission_deadline')
           .eq('track', track)
           .maybeSingle(),
     );
 
     final activeCode = activeSemRes?['current_semester_code'] as String?;
     final nextCode = activeSemRes?['next_semester_code'] as String?;
-    final submissionStartStr = activeSemRes?['grade_submission_start'];
-
-    bool isPhase2Active = false;
-    if (submissionStartStr != null) {
-      final submissionStart = DateTime.tryParse(submissionStartStr.toString());
-      if (submissionStart != null && DateTime.now().isAfter(submissionStart.add(const Duration(days: 1)))) {
-        isPhase2Active = true;
-      }
-    }
+    final isPhase2Active = gradeEntryOpen(activeSemRes, DateTime.now());
 
     // 2. Query ALL enrollments with 'enrolled' status that have no grade
     final res = await local.rows(
