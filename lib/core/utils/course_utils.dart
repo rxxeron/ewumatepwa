@@ -1,12 +1,9 @@
-class CourseUtils {
-  /// Normalizes a course code by removing spaces and capital letters.
-  static String normalize(String code) {
-    return code.replaceAll(' ', '').toUpperCase();
-  }
+import 'normalize.dart';
 
+class CourseUtils {
   /// Returns the curriculum equivalent of a code (3-digit <-> 7-prefixed 4-digit).
   static String getEquivalent(String code) {
-    final base = normalize(code);
+    final base = normCourse(code);
     final reg3 = RegExp(r'^([A-Z]{2,4})(\d{3})$');
     final reg4 = RegExp(r'^([A-Z]{2,4})7(\d{3})$');
     
@@ -25,7 +22,7 @@ class CourseUtils {
   /// Registers dynamic course titles into memory (from course_metadata, Redis, or semester catalog).
   static void registerTitles(Map<String, String> titles) {
     titles.forEach((code, title) {
-      final norm = normalize(code);
+      final norm = normCourse(code);
       final cleanTitle = title.trim();
       if (norm.isNotEmpty && cleanTitle.isNotEmpty) {
         _dynamicTitles[norm] = cleanTitle;
@@ -45,7 +42,7 @@ class CourseUtils {
   /// Returns human-readable course title if dynamically registered, or the normalized code.
   static String getCourseTitle(String code) {
     if (code.isEmpty) return '';
-    final norm = normalize(code);
+    final norm = normCourse(code);
     if (_dynamicTitles.containsKey(norm)) return _dynamicTitles[norm]!;
     final eq = getEquivalent(norm);
     if (_dynamicTitles.containsKey(eq)) return _dynamicTitles[eq]!;
@@ -55,22 +52,12 @@ class CourseUtils {
   /// Checks if two course codes are functionally equivalent.
   static bool areEquivalent(String? code1, String? code2) {
     if (code1 == null || code2 == null) return false;
-    final n1 = normalize(code1);
-    final n2 = normalize(code2);
+    final n1 = normCourse(code1);
+    final n2 = normCourse(code2);
     if (n1 == n2) return true;
     
     final e1 = getEquivalent(n1);
     return e1 == n2 || getEquivalent(n2) == n1;
-  }
-
-  /// Centralized semester cleaning (removes spaces, underscores, dashes, lowers case, and ensures name+year order)
-  static String cleanSemester(String code) {
-    final s = code.trim().toLowerCase().replaceAll(' ', '').replaceAll('_', '').replaceAll('-', '');
-    final matchYearFirst = RegExp(r'^(\d{4})([a-z]+)$').firstMatch(s);
-    if (matchYearFirst != null) {
-      return '${matchYearFirst.group(2)}${matchYearFirst.group(1)}';
-    }
-    return s;
   }
 
   /// Centralized session type normalization ('Theory', 'Lab', 'Makeup')
@@ -113,7 +100,7 @@ class CourseUtils {
   /// Determines if a semester is chronologically before Spring 2025.
   static bool isSemesterBeforeSpring2025(String? semester) {
     if (semester == null || semester.isEmpty) return true; // Default to older curriculum
-    final clean = cleanSemester(semester);
+    final clean = normSemester(semester);
     final reg = RegExp(r'^([a-z]+)(\d{4})$');
     final match = reg.firstMatch(clean);
     if (match != null) {
@@ -154,24 +141,10 @@ class CourseUtils {
 
   /// Resolves dynamic table names (e.g., calendar_spring2026_phrm_llb, calendar_fall2026_grad)
   static String semesterTable(String prefix, String semesterCode, {String? cycleType}) {
-    final safeSem = cleanSemester(semesterCode);
+    final safeSem = normSemester(semesterCode);
     final table = '${prefix}_$safeSem';
     final programSpecifier = prefix == 'calendar' ? calendarSuffix[normalizeTrack(cycleType)]! : '';
     return '$table$programSpecifier';
-  }
-
-  /// RESTORED: Formats "Spring2026" to "Spring 2026"
-  static String prettifySemesterCode(String code) {
-    if (code.isEmpty) return code;
-    // Heuristic: Split into letters and numbers
-    final reg = RegExp(r'^([a-zA-Z]+)(\d{4})$');
-    if (reg.hasMatch(code)) {
-      final match = reg.firstMatch(code)!;
-      final sem = match.group(1)!;
-      final year = match.group(2)!;
-      return "${sem[0].toUpperCase()}${sem.substring(1).toLowerCase()} $year";
-    }
-    return code;
   }
 
   /// RESTORED: Standard time conflict checker for onboarding
@@ -239,7 +212,7 @@ class CourseUtils {
   /// Determines if a session is a Lab based on > 90 min duration for 100-400 level courses or PHRM...L.
   static bool isLab(String startTime, String endTime, [String? courseCode]) {
     if (courseCode != null && courseCode.isNotEmpty) {
-      final codeUpper = courseCode.toUpperCase().replaceAll(' ', '');
+      final codeUpper = normCourse(courseCode);
       if (codeUpper.startsWith('PHRM') && codeUpper.endsWith('L')) {
         return true;
       }

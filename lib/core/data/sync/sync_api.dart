@@ -10,11 +10,16 @@ class SyncCheck {
   final Map<String, int> versions;
   final Set<String> semesterTables;
 
+  /// Lowest app build the server accepts (`app_config.update_info.min_build`),
+  /// null when none is set or the server does not send it.
+  final int? minBuild;
+
   const SyncCheck({
     required this.cursor,
     required this.serverTime,
     required this.versions,
     required this.semesterTables,
+    this.minBuild,
   });
 
   factory SyncCheck.fromJson(Map<String, dynamic> j) => SyncCheck(
@@ -24,6 +29,11 @@ class SyncCheck {
           for (final e in ((j['versions'] as Map?) ?? const {}).entries) e.key.toString(): (e.value as num).toInt(),
         },
         semesterTables: {for (final t in (j['semester_tables'] as List? ?? const [])) t.toString()},
+        minBuild: switch (j['min_build']) {
+          num n => n.toInt(),
+          String s => int.tryParse(s.trim()),
+          _ => null,
+        },
       );
 }
 

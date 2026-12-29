@@ -77,8 +77,8 @@ Future<Map<String, dynamic>> readSyncFlags(AppDatabase db) async {
 }
 
 /// Wires every "something may have changed" trigger to one debounced sync:
-/// first frame, app resume, network back, FCM data message, a foreground poll
-/// (the PWA gets no pushes), pull-to-refresh / local writes (via [SyncSignals]).
+/// first frame, app resume, network back, FCM data
+/// message, pull-to-refresh / local writes (via [SyncSignals]).
 class SyncCoordinator {
   final Ref _ref;
   final SyncEngine _engine;
@@ -98,6 +98,7 @@ class SyncCoordinator {
   void start() {
     _subs.add(SyncSignals.instance.stream.listen((r) => schedule(force: r.force)));
     _lifecycle = AppLifecycleListener(onResume: _onResume);
+    if (kIsWeb) _poll = Timer.periodic(pollInterval, (_) => _onPoll());
     _ref.listen<AsyncValue<bool>>(connectivityProvider, (prev, next) {
       if (prev?.value == false && next.value == true) schedule();
     });
@@ -110,27 +111,34 @@ class SyncCoordinator {
       schedule(delay: Duration.zero);
       final flags = await readSyncFlags(_db);
       if (_disposed || flags['enabled'] == false) return;
-      if (flags['push'] != false) unawaited(_registerPush());
+      if (flags['push'] != false) {
+        unawaited(_registerPush());
+        if (!kIsWeb && Firebase.apps.isNotEmpty) {
+          // ignore: deprecated_member_use
+          _subs.add(FirebaseMessaging.instance.onTokenRefresh.listen((_) async {
+            await _db.setValue('sync_push_registration', null);
+            await _registerPush();
+          }));
+        }
+      }
     });
-
-    // Pushes never reach the web build and can be refused on phones, so an open,
-    // visible app still asks the server (one sync_check) every few minutes.
-    _poll = Timer.periodic(pollInterval, (_) => _onPoll());
   }
 
   static const pollInterval = Duration(minutes: 3);
 
+  /// Silent pushes never reach the website, so an open, visible one asks the
+  /// server (one sync_check) every few minutes.
   Future<void> _onPoll() async {
     final visible = WidgetsBinding.instance.lifecycleState;
     if (visible != null && visible != AppLifecycleState.resumed) return;
     if (_lastAutoScheduleAt != null && DateTime.now().difference(_lastAutoScheduleAt!) < const Duration(minutes: 2)) return;
-    // The server kill switch (app_config sync_v2.enabled) stops the poll too.
+    // The server's switch (app_config sync_v2.enabled) stops this too.
     final flags = await readSyncFlags(_db);
     if (_disposed || flags['enabled'] == false) return;
     schedule();
   }
 
-  /// Avoid hammering sync_check() when the user quickly switches tabs/apps back and forth.
+  /// Avoid hammering sync_check() when the user quickly switches apps back and forth.
   void _onResume() {
     final now = DateTime.now();
     if (_lastAutoScheduleAt != null && now.difference(_lastAutoScheduleAt!) < const Duration(seconds: 60)) {
@@ -179,11 +187,6 @@ class SyncCoordinator {
         await messaging.subscribeToTopic('sync_v2');
         await _db.setValue('sync_topic_subscribed', '1');
       }
-      // ignore: deprecated_member_use
-      _subs.add(messaging.onTokenRefresh.listen((_) async {
-        await _db.setValue('sync_push_registration', null);
-        await _registerPush();
-      }));
     } catch (e) {
       if (kDebugMode) debugPrint('[SyncCoordinator] push registration failed: $e');
     }
@@ -193,7 +196,7 @@ class SyncCoordinator {
   /// tokens rotate; two isolates refreshing can sign the user out). It only uses
   /// the access token saved here, and only while it is still valid.
   Future<void> _saveSessionForBackground(Session? s) async {
-    if (s == null) return;
+    if (s == null || kIsWeb) return; // The website has no background isolate.
     await _db.setValue('bg_session', jsonEncode({
       'user_id': s.user.id,
       'access_token': s.accessToken,
@@ -265,13 +268,16 @@ class SyncStatusNotifier extends Notifier<SyncStatus> {
           if (kDebugMode && r.errors.isNotEmpty) debugPrint('[Sync] scope errors: ${r.errors}');
         }),
     ];
+    var disposed = false;
     ref.onDispose(() {
+      disposed = true;
       for (final s in subs) {
         s.cancel();
       }
     });
 
     db.getValue('last_sync_ok').then((v) {
+      if (disposed) return;
       final t = v == null ? null : DateTime.tryParse(v);
       if (t != null) state = state.copyWith(lastSyncedAt: t);
     });

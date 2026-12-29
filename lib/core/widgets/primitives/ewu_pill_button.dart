@@ -2,11 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../theme/ewu_theme_extension.dart';
+import '../../theme/ewu_tokens.dart';
 
 enum EwuButtonVariant { primary, secondary, danger, ghost }
 
-/// A premium pill CTA button featuring the Button-in-Button nested architecture,
-/// subtle micro-interactions, and loading states.
+/// The app's button. One per screen should be [EwuButtonVariant.primary].
 class EwuPillButton extends StatefulWidget {
   final String label;
   final VoidCallback? onPressed;
@@ -29,7 +29,7 @@ class EwuPillButton extends StatefulWidget {
     this.isLoading = false,
     this.isFullWidth = false,
     this.padding = const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-    this.height = 46.0,
+    this.height = 48.0,
     this.fontSize,
   });
 
@@ -65,41 +65,25 @@ class _EwuPillButtonState extends State<EwuPillButton> {
 
     Color bg;
     Color fg;
-    Color border;
-    List<BoxShadow>? shadows;
 
     switch (widget.variant) {
       case EwuButtonVariant.primary:
-        bg = isEnabled ? colors.primaryCyan : colors.primaryCyan.withValues(alpha: 0.4);
-        fg = colors.isDark ? colors.primaryNavy : Colors.white;
-        border = Colors.transparent;
-        shadows = isEnabled
-            ? [
-                BoxShadow(
-                  color: colors.primaryCyan.withValues(alpha: colors.isDark ? 0.35 : 0.25),
-                  blurRadius: 14,
-                  offset: const Offset(0, 4),
-                ),
-              ]
-            : null;
+        // Off: a quiet button whose words can still be read, in light and dark.
+        final off = widget.onPressed == null && !widget.isLoading;
+        bg = off ? colors.surfaceElevated : colors.primaryCyan;
+        fg = off ? colors.secondaryText : colors.onAccent;
         break;
       case EwuButtonVariant.secondary:
         bg = colors.surfaceElevated;
         fg = colors.primaryText;
-        border = colors.borderSubtle;
-        shadows = null;
         break;
       case EwuButtonVariant.danger:
-        bg = colors.error.withValues(alpha: 0.15);
+        bg = colors.errorTint;
         fg = colors.error;
-        border = colors.error.withValues(alpha: 0.3);
-        shadows = null;
         break;
       case EwuButtonVariant.ghost:
         bg = Colors.transparent;
         fg = colors.secondaryText;
-        border = Colors.transparent;
-        shadows = null;
         break;
     }
 
@@ -121,15 +105,16 @@ class _EwuPillButtonState extends State<EwuPillButton> {
           Icon(widget.icon, size: 18, color: fg),
           const SizedBox(width: 8),
         ],
-        Text(
+        Flexible(child: Text(
           widget.label,
-          style: GoogleFonts.sora(
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: GoogleFonts.inter(
             color: fg,
             fontSize: widget.fontSize ?? 14,
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.2,
+            fontWeight: FontWeight.w600,
           ),
-        ),
+        )),
         if (widget.trailingIcon != null && !widget.isLoading) ...[
           const SizedBox(width: 10),
           Container(
@@ -146,7 +131,10 @@ class _EwuPillButtonState extends State<EwuPillButton> {
       ],
     );
 
-    return GestureDetector(
+    return Semantics(
+      button: true,
+      enabled: isEnabled,
+      child: GestureDetector(
       onTapDown: _handleTapDown,
       onTapUp: _handleTapUp,
       onTapCancel: _handleTapCancel,
@@ -166,14 +154,12 @@ class _EwuPillButtonState extends State<EwuPillButton> {
           padding: widget.padding,
           decoration: BoxDecoration(
             color: bg,
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: border, width: 1.2),
-            boxShadow: shadows,
+            borderRadius: BorderRadius.circular(EwuRadius.control),
           ),
           alignment: Alignment.center,
           child: content,
         ),
       ),
-    );
+    ));
   }
 }

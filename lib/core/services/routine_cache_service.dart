@@ -99,24 +99,6 @@ class RoutineCacheService {
     }
   }
 
-  /// Retrieves cached routine data for user and semester
-  CachedRoutineData? getCachedRoutine(String userId, String semesterCode) {
-    try {
-      final box = _getBox();
-      if (box == null) return null;
-
-      final key = 'routine_${userId}_$semesterCode';
-      final raw = box.get(key) as String?;
-      if (raw == null || raw.isEmpty) return null;
-
-      final decoded = jsonDecode(raw) as Map<String, dynamic>;
-      return CachedRoutineData.fromJson(decoded);
-    } catch (e) {
-      if (kDebugMode) debugPrint('[RoutineCacheService] Error reading cache: $e');
-      return null;
-    }
-  }
-
   /// Gets stored checksum only
   String? getStoredChecksum(String userId, String semesterCode) {
     try {
@@ -176,7 +158,7 @@ class RoutineCacheService {
     required Map<String, dynamic> weeklyGrid,
     required List<dynamic> exceptions,
     required String checksum,
-    String? scheduledDateStr,
+    required String scheduledDateStr,
   }) async {
     try {
       final box = _getBox();
@@ -196,26 +178,13 @@ class RoutineCacheService {
 
       await box.put(key, jsonEncode(cached.toJson()));
       await box.put(checksumKey, checksum);
-      if (scheduledDateStr != null && scheduledDateStr.isNotEmpty) {
-        await box.put(dateKey, scheduledDateStr);
-      }
+      await box.put(dateKey, scheduledDateStr);
       if (kDebugMode) {
         debugPrint('[RoutineCacheService] Saved 3-pillar cache with checksum: ${checksum.substring(0, 10)}... (Date: $scheduledDateStr)');
       }
     } catch (e) {
       if (kDebugMode) debugPrint('[RoutineCacheService] Error saving cache: $e');
     }
-  }
-
-  /// Clears cache for a given semester
-  Future<void> clearRoutineCache(String userId, String semesterCode) async {
-    try {
-      final box = _getBox();
-      if (box == null) return;
-      await box.delete('routine_${userId}_$semesterCode');
-      await box.delete('checksum_${userId}_$semesterCode');
-      await box.delete('last_date_${userId}_$semesterCode');
-    } catch (_) {}
   }
 }
 

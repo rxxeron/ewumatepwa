@@ -1,9 +1,3 @@
-import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
-import '../../../../../core/theme/ewu_theme_extension.dart';
-import '../../../../../core/theme/ewu_tokens.dart';
-import '../../../../../core/widgets/primitives/ewu_badge.dart';
-
 const Map<String, List<String>> _kCompoundDays = {
   'ST': ['S', 'T'],
   'SR': ['S', 'R'],
@@ -13,6 +7,29 @@ const Map<String, List<String>> _kCompoundDays = {
   'MR': ['M', 'R'],
   'SW': ['S', 'W'],
 };
+
+const _dayNames = {'S': 'Sun', 'M': 'Mon', 'T': 'Tue', 'W': 'Wed', 'R': 'Thu', 'F': 'Fri', 'A': 'Sat'};
+
+/// "Mon, Wed 10:10 to 11:40 AM" for the portal's "MW 10:10 AM-11:40 AM". What
+/// it cannot read stays as the portal wrote it.
+String friendlyTiming(String timing) {
+  final raw = timing.trim();
+  if (raw.isEmpty || raw.toUpperCase() == 'TBA') return 'Time not announced';
+  final byTime = <String, List<String>>{};
+  for (final slot in raw.split(RegExp(r'[,;]\s*'))) {
+    final m = RegExp(r'^([A-Z]+)\s+0?(\d{1,2}:\d{2})\s*(AM|PM)?\s*-\s*0?(\d{1,2}:\d{2})\s*(AM|PM)', caseSensitive: false)
+        .firstMatch(slot.trim());
+    final days = m?.group(1)!.toUpperCase().split('').map((d) => _dayNames[d]);
+    if (m == null || days!.contains(null)) return raw;
+    // "S 1:30PM-3:00PM, R 1:30PM-3:00PM" is one line: "Sun, Thu 1:30 to 3:00 PM".
+    byTime.putIfAbsent('${m.group(2)} to ${m.group(4)} ${m.group(5)!.toUpperCase()}', () => []).addAll(days.cast());
+  }
+  const week = ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+  return [
+    for (final e in byTime.entries)
+      '${(e.value.toSet().toList()..sort((a, b) => week.indexOf(a).compareTo(week.indexOf(b)))).join(', ')} ${e.key}',
+  ].join('\n');
+}
 
 int? _parseTimeMin(String raw) {
   final m = RegExp(r'(\d{1,2}):(\d{2})\s*(AM|PM)', caseSensitive: false).firstMatch(raw);
@@ -114,8 +131,11 @@ List<Map<String, dynamic>> buildRankedCombinations(
     }
 
     final code = primaryKeys[idx];
-    final prefs = coursePreferences[code] ?? [];
-    final labPrefs = coursePreferences['$code LAB'];
+    // The server registers by this code, so it never depends on the saved pick.
+    List<Map<String, dynamic>>? coded(String key) =>
+        coursePreferences[key]?.map((p) => {...p, 'course_code': key}).toList();
+    final prefs = coded(code) ?? [];
+    final labPrefs = coded('$code LAB');
 
     for (int pIdx = 0; pIdx < prefs.length; pIdx++) {
       final sec = prefs[pIdx];
@@ -157,142 +177,4 @@ List<Map<String, dynamic>> buildRankedCombinations(
           .toList(),
     };
   });
-}
-
-void showCombinationsPreviewSheet(
-  BuildContext context,
-  List<Map<String, dynamic>> combos,
-) {
-  final colors = context.ewuColors;
-  showModalBottomSheet(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: colors.surface,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-    ),
-    builder: (ctx) => DraggableScrollableSheet(
-      expand: false,
-      initialChildSize: 0.72,
-      maxChildSize: 0.92,
-      minChildSize: 0.45,
-      builder: (_, scrollController) => Padding(
-        padding: const EdgeInsets.all(EwuSpace.md),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.auto_awesome_mosaic_rounded, color: colors.accent),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Generated Combinations (${combos.length})',
-                    style: GoogleFonts.sora(
-                      color: colors.textPrimary,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 16,
-                    ),
-                  ),
-                ),
-                IconButton(
-                  icon: Icon(Icons.close_rounded, color: colors.textMuted),
-                  onPressed: () => Navigator.pop(ctx),
-                ),
-              ],
-            ),
-            Text(
-              'Ranked by your faculty priority order. Clash-free routines are prioritized first.',
-              style: EwuText.caption(colors.textSecondary),
-            ),
-            const SizedBox(height: 12),
-            Expanded(
-              child: combos.isEmpty
-                  ? Center(
-                      child: Text(
-                        'Select at least 1 course & faculty section first.',
-                        style: EwuText.body(colors.textMuted),
-                      ),
-                    )
-                  : ListView.builder(
-                      controller: scrollController,
-                      itemCount: combos.length,
-                      itemBuilder: (_, idx) {
-                        final combo = combos[idx];
-                        final hasClash = combo['has_clash'] == true;
-                        final courses = List<Map<String, dynamic>>.from(combo['courses'] as List);
-                        return Container(
-                          margin: const EdgeInsets.only(bottom: 10),
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: colors.surfaceRaised.withValues(alpha: 0.85),
-                            borderRadius: BorderRadius.circular(EwuRadius.card),
-                            border: Border.all(
-                              color: hasClash
-                                  ? colors.error.withValues(alpha: 0.6)
-                                  : idx == 0
-                                      ? colors.accent
-                                      : colors.borderSubtle,
-                            ),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Text(
-                                    'Tier ${combo['tier']}${idx == 0 ? ' (Dream Routine)' : ''}',
-                                    style: GoogleFonts.sora(
-                                      color: idx == 0 ? colors.accent : colors.textPrimary,
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                  const Spacer(),
-                                  EwuBadge(
-                                    label: hasClash ? 'Time Clash' : 'Clash-Free',
-                                    color: hasClash ? colors.error : colors.success,
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              ...courses.map(
-                                (c) => Padding(
-                                  padding: const EdgeInsets.symmetric(vertical: 2),
-                                  child: Row(
-                                    children: [
-                                      SizedBox(
-                                        width: 82,
-                                        child: Text(
-                                          c['course_code'].toString(),
-                                          style: EwuText.label(colors.textPrimary, weight: FontWeight.bold),
-                                        ),
-                                      ),
-                                      Text(
-                                        'Sec ${c['section']} (${c['faculty']})',
-                                        style: EwuText.caption(colors.accent),
-                                      ),
-                                      const Spacer(),
-                                      Flexible(
-                                        child: Text(
-                                          c['timing'].toString(),
-                                          style: EwuText.caption(colors.textMuted),
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
 }

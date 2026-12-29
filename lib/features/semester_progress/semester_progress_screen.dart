@@ -1,4 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import '../../core/utils/normalize.dart';
+import '../academics/academics_screen.dart';
+import '../../core/widgets/animations/skeleton_loader.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -18,12 +22,19 @@ import '../../core/utils/error_utils.dart';
 import '../../core/utils/refresh_utils.dart';
 import '../../core/widgets/onboarding_overlay.dart';
 import '../../core/constants/onboarding_steps.dart';
+import '../../core/data/sync/scope_catalog.dart';
+import 'semester_options.dart';
 import 'semester_progress_repository.dart';
 import 'course_progress_detail_screen.dart';
 import 'widgets/course_progress_card.dart';
+import '../../core/widgets/ewu_campus.dart';
+import '../../core/widgets/primitives/ewu_surface_card.dart';
+import '../../core/theme/ewu_tokens.dart';
 
 class SemesterProgressScreen extends ConsumerStatefulWidget {
-  const SemesterProgressScreen({super.key});
+  /// True inside the Academics hub, which owns the background, title and back.
+  final bool embedded;
+  const SemesterProgressScreen({super.key, this.embedded = false});
 
   @override
   ConsumerState<SemesterProgressScreen> createState() => _SemesterProgressScreenState();
@@ -48,7 +59,7 @@ class _SemesterProgressScreenState extends ConsumerState<SemesterProgressScreen>
   }
 
   String _formatSemesterTitle(String raw) {
-    return raw.replaceAllMapped(RegExp(r'([a-zA-Z]+)(\d+)'), (m) => '${m[1]} ${m[2]}');
+    return semesterLabel(raw);
   }
 
   @override
@@ -56,13 +67,14 @@ class _SemesterProgressScreenState extends ConsumerState<SemesterProgressScreen>
     final colors = context.ewuColors;
     final allMeta = ref.watch(allCoursesProvider).value ?? [];
     final currentSemAsync = ref.watch(currentSemesterCodeProvider);
-    final allSemestersAsync = ref.watch(semestersProvider);
+    final semesterOptionsAsync = ref.watch(studentSemestersProvider);
 
     return currentSemAsync.when(
       data: (defaultSemCode) {
         final activeSemCode = _overrideSemesterCode ?? defaultSemCode;
         if (activeSemCode == null) {
           return FullGradientScaffold(
+          embedded: widget.embedded,
             body: Center(
               child: Text(
                 'No active semester found.',
@@ -78,17 +90,23 @@ class _SemesterProgressScreenState extends ConsumerState<SemesterProgressScreen>
         final progressAsync = ref.watch(semesterProgressDataProvider(activeSemCode));
 
         return FullGradientScaffold(
+          embedded: widget.embedded,
           appBar: AppBar(
             backgroundColor: Colors.transparent,
             elevation: 0,
-            leading: IconButton(
-              icon: Icon(Icons.menu_rounded, color: colors.textPrimary),
-              onPressed: () => ref.read(scaffoldKeyProvider).currentState?.openDrawer(),
-            ),
-            centerTitle: true,
+            automaticallyImplyLeading: !widget.embedded,
+            toolbarHeight: widget.embedded ? 44 : null,
+            leading: widget.embedded
+                ? null
+                : IconButton(
+                    icon: Icon(Icons.menu_rounded, color: colors.textPrimary),
+                    onPressed: () => ref.read(scaffoldKeyProvider).currentState?.openDrawer(),
+                  ),
+            centerTitle: false,
             title: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
+                if (!widget.embedded) Text(
                   'Academic Progress',
                   style: GoogleFonts.sora(
                     color: colors.textPrimary,
@@ -103,27 +121,23 @@ class _SemesterProgressScreenState extends ConsumerState<SemesterProgressScreen>
                   onTap: () => _showSemesterPicker(
                     context, 
                     activeSemCode, 
-                    allSemestersAsync.value ?? [],
+                    semesterOptionsAsync.value ?? const [],
                   ),
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
                     decoration: BoxDecoration(
                       color: colors.surfaceNavyBlue,
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: colors.primaryCyan.withValues(alpha: 0.35),
-                        width: 1,
-                      ),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
                           _formatSemesterTitle(activeSemCode),
-                          style: GoogleFonts.sora(
+                          style: GoogleFonts.inter(
                             color: colors.primaryCyan,
                             fontWeight: FontWeight.w700,
-                            fontSize: 11,
+                            fontSize: 12,
                           ),
                         ),
                         const SizedBox(width: 4),
@@ -144,7 +158,7 @@ class _SemesterProgressScreenState extends ConsumerState<SemesterProgressScreen>
                 onPressed: () async {
                   HapticFeedback.lightImpact();
                   await RefreshUtils.syncNow(ref);
-                  if (!mounted) return;
+                  if (!context.mounted) return;
                   RefreshUtils.refreshAcademicData(ref);
                   ref.invalidate(semesterProgressDataProvider(activeSemCode));
                 },
@@ -154,9 +168,7 @@ class _SemesterProgressScreenState extends ConsumerState<SemesterProgressScreen>
           body: progressAsync.when(
             data: (courses) {
               // Calculate status metrics across enrolled courses
-              int onTrackCount = 0;
-              int atRiskCount = 0;
-              int needsAttentionCount = 0;
+              int needsWork = 0;
 
               for (final c in courses) {
                 final safe = Map<String, dynamic>.from(c);
@@ -165,43 +177,38 @@ class _SemesterProgressScreenState extends ConsumerState<SemesterProgressScreen>
                 safe['semester_code'] ??= activeSemCode;
                 safe['course_code'] ??= c['course_code'] ?? '';
                 final model = SemesterCourseMarks.fromJson(safe);
-                final obtained = model.totalObtained;
-
-                if (obtained >= 60) {
-                  onTrackCount++;
-                } else if (obtained >= 45) {
-                  atRiskCount++;
-                } else if (obtained > 0) {
-                  needsAttentionCount++;
-                } else {
-                  // If marks have not been added yet, treat as on track
-                  onTrackCount++;
-                }
+                if (model.needsWork) needsWork++;
               }
 
-              return RefreshIndicator(
+              return EwuRefresh(
                 onRefresh: () async {
                   await RefreshUtils.syncNow(ref);
-                  if (!mounted) return;
+                  if (!context.mounted) return;
                   RefreshUtils.refreshAcademicData(ref);
                   ref.invalidate(semesterProgressDataProvider(activeSemCode));
                 },
-                color: colors.primaryCyan,
-                backgroundColor: colors.surfaceNavyBlue,
                 child: courses.isEmpty
                     ? SingleChildScrollView(
                         physics: const AlwaysScrollableScrollPhysics(),
                         child: SizedBox(
                           height: MediaQuery.of(context).size.height * 0.7,
                           child: Center(
-                            child: EwuEmptyState(
-                              title: 'No Courses Enrolled',
-                              subtitle: 'No enrolled courses found for ${_formatSemesterTitle(activeSemCode)}.',
+                            child: isFinishedSemester(activeSemCode, currentSemAsync.value)
+                                ? EwuEmptyState(
+                                    title: '${semesterLabel(activeSemCode)} is finished',
+                                    subtitle: 'Its courses and grades are in your course history.',
+                                    icon: Icons.done_all_rounded,
+                                    actionLabel: 'See my degree',
+                                    onAction: () => context.go(AcademicsRoutes.tab(AcademicsTab.degree)),
+                                  )
+                                : EwuEmptyState(
+                              title: 'No courses this semester',
+                              subtitle: 'Bring them in from the portal, or add them in the Course Browser.',
                               icon: Icons.school_outlined,
-                              actionLabel: 'Sync Portal Routine',
+                              actionLabel: 'Sync now',
                               onAction: () async {
                                 await RefreshUtils.syncNow(ref);
-                                if (!mounted) return;
+                  if (!context.mounted) return;
                                 RefreshUtils.refreshAcademicData(ref);
                                 ref.invalidate(semesterProgressDataProvider(activeSemCode));
                               },
@@ -212,148 +219,89 @@ class _SemesterProgressScreenState extends ConsumerState<SemesterProgressScreen>
                     : CustomScrollView(
                         physics: const AlwaysScrollableScrollPhysics(),
                         slivers: [
-                          // 4 Horizontal Status Metric Chips
-                          SliverToBoxAdapter(
-                            child: Padding(
-                              padding: const EdgeInsets.only(top: 14.0, bottom: 12.0),
-                              child: SingleChildScrollView(
-                                scrollDirection: Axis.horizontal,
-                                physics: const BouncingScrollPhysics(),
-                                padding: const EdgeInsets.symmetric(horizontal: 16.0),
+                          SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                            sliver: SliverToBoxAdapter(
+                              child: EwuSurfaceCard(
                                 child: Row(
                                   children: [
-                                    _buildMetricChip(
-                                      colors: colors,
-                                      label: 'Total Courses',
-                                      value: '${courses.length}',
-                                      accentColor: colors.primaryCyan,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    _buildMetricChip(
-                                      colors: colors,
-                                      label: 'On Track',
-                                      value: '$onTrackCount',
-                                      accentColor: const Color(0xFF10B981),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    _buildMetricChip(
-                                      colors: colors,
-                                      label: 'At Risk',
-                                      value: '$atRiskCount',
-                                      accentColor: const Color(0xFFF59E0B),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    _buildMetricChip(
-                                      colors: colors,
-                                      label: 'Needs Attention',
-                                      value: '$needsAttentionCount',
-                                      accentColor: const Color(0xFFF43F5E),
-                                    ),
+                                    _count(colors, courses.length, courses.length == 1 ? 'course' : 'courses'),
+                                    _count(colors, courses.length - needsWork, 'on track'),
+                                    _count(colors, needsWork, 'needs work'),
                                   ],
                                 ),
                               ),
                             ),
                           ),
-
-                          // Section Header
-                          SliverToBoxAdapter(
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(
-                                    'Enrolled Courses (${courses.length})',
-                                    style: GoogleFonts.sora(
-                                      color: colors.textPrimary,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  Text(
-                                    'Tap to view marks breakdown',
-                                    style: GoogleFonts.sora(
-                                      color: colors.secondaryText,
-                                      fontSize: 11,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                          SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(20, 20, 20, 10),
+                            sliver: SliverToBoxAdapter(
+                              child: Text('Your courses', style: EwuText.headline(colors.textPrimary)),
                             ),
                           ),
-
-                          // Course Progress Cards (Responsive 2x2 Grid that grows together)
-                          () {
-                            final int maxMarksCount = _calculateMaxMarksCount(courses);
-                            final double baseRatio = switch (maxMarksCount) {
-                              0 => 1.18,
-                              1 => 1.08,
-                              2 => 0.98,
-                              3 => 0.90,
-                              4 => 0.83,
-                              5 => 0.77,
-                              6 => 0.72,
-                              7 => 0.67,
-                              8 => 0.63,
-                              _ => 0.58,
-                            };
-
-                            final screenWidth = MediaQuery.sizeOf(context).width;
-                            final int crossAxisCount = screenWidth > 900 ? 4 : (screenWidth > 600 ? 3 : 2);
-                            final textScale = MediaQuery.textScalerOf(context).scale(1.0);
-                            final double effectiveRatio = ((baseRatio * (crossAxisCount == 2 ? 1.0 : 1.15)) / textScale).clamp(0.48, 1.30);
-
-                            return SliverPadding(
-                              padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
-                              sliver: SliverGrid(
-                                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: crossAxisCount,
-                                  crossAxisSpacing: 14,
-                                  mainAxisSpacing: 14,
-                                  childAspectRatio: effectiveRatio,
-                                ),
-                                delegate: SliverChildBuilderDelegate(
-                                  (context, index) {
-                                  final course = courses[index];
-                                  final code = course['course_code'] ?? 'Course';
-                                  final meta = allMeta.where((m) => m.code == code).firstOrNull;
-
-                                  return FutureBuilder<List<CourseMetadata>>(
-                                    future: meta == null
-                                        ? ref.read(courseRepositoryProvider).searchCourses(code)
-                                        : Future.value([meta]),
-                                    builder: (context, metaSnapshot) {
-                                      final foundMeta = metaSnapshot.data?.firstOrNull;
-                                      return CourseProgressCard(
-                                        courseData: course,
-                                        courseName: foundMeta?.name ?? 'Loading Subject...',
-                                        onTap: () async {
-                                          await Navigator.push(
-                                            context,
-                                            MaterialPageRoute(
-                                              builder: (context) => CourseProgressDetailScreen(
-                                                courseData: course,
-                                                semesterCode: activeSemCode,
-                                              ),
+                          // Course Progress Cards (two in a row on a phone)
+                          SliverLayoutBuilder(
+                            builder: (context, constraints) {
+                              final width = constraints.crossAxisExtent;
+                              final int crossAxisCount = width > 900 ? 4 : (width > 600 ? 3 : 2);
+                              final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+                              return SliverPadding(
+                                padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
+                                sliver: SliverGrid(
+                                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: crossAxisCount,
+                                    crossAxisSpacing: 12,
+                                    mainAxisSpacing: 12,
+                                    mainAxisExtent: 196 * textScale.clamp(1.0, 1.8),
+                                  ),
+                                  delegate: SliverChildBuilderDelegate(
+                                    (context, index) {
+                                      final course = courses[index];
+                                      final code = course['course_code'] ?? 'Course';
+                                      final meta = allMeta.where((m) => m.code == code).firstOrNull;
+                                      Future<void> openDetail() async {
+                                        await Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                            builder: (context) => CourseProgressDetailScreen(
+                                              courseData: course,
+                                              semesterCode: activeSemCode,
                                             ),
+                                          ),
+                                        );
+                                      }
+
+                                      if (meta != null) {
+                                        return CourseProgressCard(
+                                          courseData: course,
+                                          courseName: meta.name,
+                                          onTap: openDetail,
+                                        );
+                                      }
+
+                                      return FutureBuilder<List<CourseMetadata>>(
+                                        future: ref.read(courseRepositoryProvider).searchCourses(code),
+                                        builder: (context, metaSnapshot) {
+                                          final foundMeta = metaSnapshot.data?.firstOrNull;
+                                          return CourseProgressCard(
+                                            courseData: course,
+                                            courseName: foundMeta?.name ?? '',
+                                            onTap: openDetail,
                                           );
                                         },
                                       );
                                     },
-                                  );
-                                },
-                                childCount: courses.length,
-                              ),
-                            ),
-                          );
-                        }(),
+                                    childCount: courses.length,
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
                         ],
                       ),
               );
             },
-            loading: () => Center(
-              child: CircularProgressIndicator(color: colors.primaryCyan),
-            ),
+            loading: () => const EwuLoading(),
             error: (e, _) => Center(
               child: Padding(
                 padding: const EdgeInsets.all(24.0),
@@ -368,9 +316,11 @@ class _SemesterProgressScreenState extends ConsumerState<SemesterProgressScreen>
         );
       },
       loading: () => FullGradientScaffold(
-        body: Center(child: CircularProgressIndicator(color: colors.primaryCyan)),
+          embedded: widget.embedded,
+        body: const ListViewSkeleton(itemCount: 4, itemHeight: 96),
       ),
       error: (e, _) => FullGradientScaffold(
+          embedded: widget.embedded,
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(24.0),
@@ -385,151 +335,41 @@ class _SemesterProgressScreenState extends ConsumerState<SemesterProgressScreen>
     );
   }
 
-  Widget _buildMetricChip({
-    required EwuColors colors,
-    required String label,
-    required String value,
-    required Color accentColor,
-  }) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: colors.surfaceNavyBlue,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: colors.isDark
-              ? accentColor.withValues(alpha: 0.28)
-              : colors.borderSubtle,
-          width: 1,
+  Widget _count(EwuColors colors, int value, String label) => Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('$value', style: EwuText.title(colors.textPrimary, tabular: true)),
+            Text(label, style: EwuText.label(colors.textSecondary, weight: FontWeight.w400)),
+          ],
         ),
-        boxShadow: [
-          BoxShadow(
-            color: accentColor.withValues(alpha: 0.08),
-            blurRadius: 10,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: accentColor,
-              boxShadow: [
-                BoxShadow(
-                  color: accentColor.withValues(alpha: 0.45),
-                  blurRadius: 6,
-                  offset: const Offset(0, 1),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                label,
-                style: GoogleFonts.sora(
-                  color: colors.secondaryText,
-                  fontSize: 10,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 1),
-              Text(
-                value,
-                style: GoogleFonts.sora(
-                  color: colors.textPrimary,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  int _calculateMaxMarksCount(List<Map<String, dynamic>> courses) {
-    int maxMarks = 0;
-    for (final c in courses) {
-      int count = 0;
-      final qArr = c['obt_quizzes'];
-      if (qArr is List) {
-        count += qArr.where((v) => _hasMark(v)).length;
-      }
-      final sqArr = c['obt_short_quizzes'];
-      if (sqArr is List) {
-        count += sqArr.where((v) => _hasMark(v)).length;
-      }
-      for (final key in [
-        'obt_mid',
-        'obt_final',
-        'obt_lab',
-        'obt_assignment',
-        'obt_presentation',
-        'obt_project',
-        'obt_viva',
-        'obt_attendance',
-        'obt_class_performance',
-        'obt_term_paper',
-        'obt_optional_1',
-        'obt_optional_2',
-        'obt_optional_3',
-      ]) {
-        if (_hasMark(c[key])) count++;
-      }
-      final att = c['attendance'];
-      if (att is Map && att.isNotEmpty) {
-        count += 1;
-      }
-      if (count > maxMarks) maxMarks = count;
-    }
-    return maxMarks;
-  }
-
-  bool _hasMark(dynamic val) {
-    if (val == null) return false;
-    if (val is String) {
-      final trimmed = val.trim();
-      if (trimmed.isEmpty || trimmed.toLowerCase() == 'null') return false;
-      return double.tryParse(trimmed) != null;
-    }
-    if (val is num) return true;
-    return false;
-  }
+      );
 
   void _showSemesterPicker(
-    BuildContext context, 
-    String currentCode, 
-    List<dynamic> allSemesters,
+    BuildContext context,
+    String currentCode,
+    List<String> studentSemesters,
   ) {
     final colors = context.ewuColors;
-    final titles = allSemesters.map((e) => e.title.toString()).toSet().toList();
-    if (!titles.contains(currentCode)) {
-      titles.insert(0, currentCode);
-    }
+    final current = normSemester(currentCode);
+    // The student's semesters (already normalized, newest first); keep the
+    // shown semester in the list even before its rows have synced.
+    final sorted = studentSemesterOptions(
+      [for (final s in studentSemesters) {'semester_code': s}],
+      current: current,
+    );
 
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.75),
       builder: (ctx) {
         return Container(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
           decoration: BoxDecoration(
-            color: const Color(0xFF09182D),
+            color: AppColors.surfaceNavyBlue,
             borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.08),
-              width: 1,
-            ),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -538,7 +378,7 @@ class _SemesterProgressScreenState extends ConsumerState<SemesterProgressScreen>
                 width: 36,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: Colors.white24,
+                  color: context.ewuColors.borderSubtle,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
@@ -546,34 +386,40 @@ class _SemesterProgressScreenState extends ConsumerState<SemesterProgressScreen>
               Text(
                 'Select Semester',
                 style: GoogleFonts.sora(
-                  color: Colors.white,
+                  color: context.ewuColors.textPrimary,
                   fontWeight: FontWeight.w700,
                   fontSize: 16,
                 ),
               ),
               const SizedBox(height: 16),
-              ...titles.map((title) {
-                final isSelected = title == currentCode;
-                return ListTile(
-                  title: Text(
-                    _formatSemesterTitle(title),
-                    style: GoogleFonts.sora(
-                      color: isSelected ? colors.primaryCyan : Colors.white,
-                      fontWeight: isSelected ? FontWeight.w800 : FontWeight.w500,
-                    ),
-                  ),
-                  trailing: isSelected
-                      ? Icon(Icons.check_circle_rounded, color: colors.primaryCyan)
-                      : null,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  onTap: () {
-                    setState(() {
-                      _overrideSemesterCode = title;
-                    });
-                    Navigator.pop(ctx);
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  padding: EdgeInsets.only(bottom: 24 + MediaQuery.paddingOf(ctx).bottom),
+                  itemCount: sorted.length,
+                  itemBuilder: (_, i) {
+                    final code = sorted[i];
+                    final isSelected = code == current;
+                    return ListTile(
+                      title: Text(
+                        semesterLabel(code),
+                        style: GoogleFonts.sora(
+                          color: isSelected ? colors.primaryCyan : context.ewuColors.textPrimary,
+                          fontWeight: isSelected ? FontWeight.w800 : FontWeight.w500,
+                        ),
+                      ),
+                      trailing: isSelected
+                          ? Icon(Icons.check_circle_rounded, color: colors.primaryCyan)
+                          : null,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      onTap: () {
+                        setState(() => _overrideSemesterCode = code);
+                        Navigator.pop(ctx);
+                      },
+                    );
                   },
-                );
-              }),
+                ),
+              ),
             ],
           ),
         );

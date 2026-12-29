@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../providers/scaffold_provider.dart';
 import '../theme/ewu_theme_extension.dart';
+import 'glass_kit.dart';
 import 'sync_status_chip.dart';
 
 class EWUmateAppBar extends ConsumerWidget implements PreferredSizeWidget {
@@ -41,6 +42,7 @@ class EWUmateAppBar extends ConsumerWidget implements PreferredSizeWidget {
       leading = IconButton(
         icon: Icon(Icons.arrow_back_rounded, color: colors.textPrimary),
         onPressed: onBack ??
+            EwuBack.of(context) ??
             () {
               if (context.canPop()) {
                 context.pop();

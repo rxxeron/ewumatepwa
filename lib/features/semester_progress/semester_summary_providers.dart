@@ -1,7 +1,9 @@
 import '../../core/utils/course_utils.dart';
+import 'package:ewumate/core/academics/academic_stats_providers.dart';
+import 'package:ewumate/core/utils/normalize.dart';
+import '../../core/repositories/academic_data_repository.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:ewumate/core/models/profile.dart';
 import 'package:ewumate/core/models/semester_summary.dart';
 import 'package:ewumate/core/repositories/auth_repository.dart';
@@ -16,8 +18,6 @@ import 'package:ewumate/core/providers/academic_providers.dart';
 import 'package:ewumate/core/models/models/scholarship_rule_model.dart';
 import 'package:ewumate/core/repositories/course_repository.dart';
 import 'package:ewumate/core/repositories/dashboard_repository.dart';
-import 'package:ewumate/core/data/data_providers.dart';
-import 'package:ewumate/core/data/repos/local_queries.dart';
 
 class AcademicYear {
   final int yearNumber;
@@ -109,7 +109,7 @@ final academicYearsFutureProvider = FutureProvider<List<AcademicYear>>((
       semesterCode: runningCode,
       creditsEarned: 0.0,
       tgpa: 0.0,
-      cgpa: profile.cgpa ?? 0.0,
+      cgpa: (await ref.watch(academicTotalsProvider.future)).cgpa,
     ));
     // Re-sort to maintain chronological order
     filteredSorted.sort(
@@ -209,8 +209,7 @@ final awardedScholarshipProvider = FutureProvider<List<ScholarshipAward>>((
             forYear: ay.yearNumber + 1,
             tier: tier,
             waiver: waiver,
-            reason:
-                'Based on Year ${ay.yearNumber} performance (${yearCgpa.toStringAsFixed(2)} CGPA, ${ay.totalCreditsEarned.toStringAsFixed(1)} / ${requiredCredits.toStringAsFixed(0)} Cr)',
+            reason: 'Year ${ay.yearNumber}: CGPA ${yearCgpa.toStringAsFixed(2)}, ${ay.totalCreditsEarned.toStringAsFixed(0)} credits',
           ),
         );
       }
@@ -239,7 +238,7 @@ class GoalGradesNotifier extends StateNotifier<Map<String, String>> {
         final Map<String, String> goals = {};
         for (var m in next.value) {
           if (m.gradeGoal != null) {
-            goals[m.courseCode.toUpperCase().replaceAll(' ', '')] = m.gradeGoal!;
+            goals[normCourse(m.courseCode)] = m.gradeGoal!;
           }
         }
         // Update state but preserve existing keys if next list is partial (though unlikely here)
@@ -249,14 +248,14 @@ class GoalGradesNotifier extends StateNotifier<Map<String, String>> {
   }
 
   Future<void> updateGoal(String courseCode, String grade) async {
-    final normalizedCode = courseCode.toUpperCase().replaceAll(' ', '');
+    final normalizedCode = normCourse(courseCode);
     // Keep both raw and normalized in state to guarantee UI lookups never miss
     state = {...state, courseCode: grade, normalizedCode: grade};
 
     // Persist to DB
     final marks = ref.read(currentSemesterMarksProvider).value ?? [];
     final courseMark = marks
-        .where((m) => m.courseCode.toUpperCase().replaceAll(' ', '') == normalizedCode)
+        .where((m) => normCourse(m.courseCode) == normalizedCode)
         .firstOrNull;
     if (courseMark != null) {
       final updated = courseMark.copyWith(gradeGoal: grade);
@@ -316,9 +315,9 @@ final projectedSGPAProvider = Provider<double>((ref) {
   double totalCredits = 0.0;
 
   for (var course in marks) {
-    final cleanCode = course.courseCode.toUpperCase().replaceAll(' ', '');
+    final cleanCode = normCourse(course.courseCode);
     final meta = allMetadata
-        .where((m) => m.code.toUpperCase().replaceAll(' ', '') == cleanCode)
+        .where((m) => normCourse(m.code) == cleanCode)
         .firstOrNull;
     final credits = meta?.creditVal ?? 3.0;
 
@@ -368,7 +367,8 @@ final projectedCGPAProvider = FutureProvider<double>((ref) async {
   final summaries = ref.watch(allSemesterSummariesProvider).value ?? [];
 
   // If no enrolled marks, return current CGPA
-  if (marks.isEmpty) return profile.cgpa ?? 0.0;
+  final totals = await ref.watch(academicTotalsProvider.future);
+  if (marks.isEmpty) return totals.cgpa;
 
   // 1. Gather all past completed courses across completed semester summaries
   final academicState = ref.watch(academicStateProvider).value;
@@ -376,7 +376,8 @@ final projectedCGPAProvider = FutureProvider<double>((ref) async {
   final nextCode = academicState?.nextSemesterCode;
 
   final completedSummaries = summaries.where(
-    (s) => s.semesterCode != runningCode && s.semesterCode != nextCode,
+    (s) => normSemester(s.semesterCode) != normSemester(runningCode) &&
+        normSemester(s.semesterCode) != normSemester(nextCode),
   ).toList();
 
   // Map of best past attempts for each course: courseCode -> {point, credits, grade}
@@ -385,10 +386,10 @@ final projectedCGPAProvider = FutureProvider<double>((ref) async {
     final semCourses = sem.courses;
     for (var c in semCourses) {
       if (c is Map) {
-        final code = (c['code'] ?? c['course_code'] ?? '').toString().toUpperCase().replaceAll(' ', '');
+        final code = normCourse((c['code'] ?? c['course_code'] ?? '').toString());
         final grade = (c['grade'] ?? '').toString();
         final credits = double.tryParse(c['credits']?.toString() ?? '') ?? 3.0;
-        final point = double.tryParse(c['point']?.toString() ?? '') ?? GradeHelper.getGradePoint(grade, semesterCode: sem.semesterCode);
+        final point = double.tryParse((c['grade_point'] ?? c['point'])?.toString() ?? '') ?? GradeHelper.getGradePoint(grade, semesterCode: sem.semesterCode);
 
         final isNonGpa = ['W', 'I', 'P', 'S', 'U', 'R', 'Ongoing', 'Planned'].contains(grade);
         if (!isNonGpa && code.isNotEmpty) {
@@ -410,9 +411,9 @@ final projectedCGPAProvider = FutureProvider<double>((ref) async {
       baseCredits += (entry['credits'] as double);
     }
   } else {
-    // Fallback: derive from profile.cgpa and totalCreditsEarned
-    baseCredits = profile.totalCreditsEarned ?? 0.0;
-    basePoints = (profile.cgpa ?? 0.0) * baseCredits;
+    // Fallback: derive from the totals (computed, or the profile's values)
+    baseCredits = totals.creditsEarned;
+    basePoints = totals.cgpa * baseCredits;
   }
 
   // 3. Process current enrolled courses with goal grades, applying retake replacement
@@ -420,9 +421,9 @@ final projectedCGPAProvider = FutureProvider<double>((ref) async {
   double projectedTotalCredits = baseCredits;
 
   for (var course in marks) {
-    final cleanCode = course.courseCode.toUpperCase().replaceAll(' ', '');
+    final cleanCode = normCourse(course.courseCode);
     final meta = allMetadata
-        .where((m) => m.code.toUpperCase().replaceAll(' ', '') == cleanCode)
+        .where((m) => normCourse(m.code) == cleanCode)
         .firstOrNull;
     final credits = meta?.creditVal ?? 3.0;
 
@@ -475,13 +476,25 @@ final currentYearEarnedCreditsProvider = FutureProvider<double>((ref) async {
 /// All grade_scale rows, from the local database (scope `reference`); network
 /// only before the first sync.
 final _gradeScaleRowsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
-  final local = await ref.watch(localRowsProvider(('grade_scale', null)).future);
-  if (local.isNotEmpty) return local;
-  return LocalQueries(ref.read(appDatabaseProvider)).rowsOrServer(
-    'grade_scale',
-    scope: 'reference',
-    server: () => Supabase.instance.client.from('grade_scale').select('*'),
-  );
+  ref.watch(localRowsProvider(('grade_scale', null))); // re-read when the scale syncs
+  final rows = await ref.watch(academicDataRepositoryProvider).gradeScale();
+  // A policy the server does not have yet (the Spring 2027 'revised' scale)
+  // comes from the built-in table, so it works before the server is updated.
+  final served = {for (final r in rows) r['policy']};
+  return [
+    ...rows,
+    for (final policy in GradeHelper.markCutoffs.keys)
+      if (!served.contains(policy))
+        for (final grade in GradeHelper.gradesFor(policy))
+          {
+            'grade': grade,
+            'policy': policy,
+            'point': GradeHelper.getGradePoint(grade, dynamicScale: policy == 'modern'
+                ? GradeHelper.defaultModernScale
+                : GradeHelper.defaultLegacyScale),
+            'min_score': GradeHelper.minMarksFor(grade, policy),
+          },
+  ];
 });
 
 Future<List<Map<String, dynamic>>> _policyRows(Ref ref, String policy) async =>
@@ -501,13 +514,6 @@ final gradeScaleMapProvider = FutureProvider.family<Map<String, double>, String>
     for (final row in await _policyRows(ref, policy))
       if (row['min_score'] != null) '${row['grade']}': (row['min_score'] as num).toDouble(),
   };
-});
-
-/// Valid grades for a policy, highest grade point first.
-final policyGradesProvider = FutureProvider.family<List<String>, String>((ref, policy) async {
-  final rows = await _policyRows(ref, policy)
-    ..sort((a, b) => ((b['point'] as num?) ?? 0).compareTo((a['point'] as num?) ?? 0));
-  return rows.map((row) => '${row['grade']}').toList();
 });
 
 /// The full list of grade scale entries.

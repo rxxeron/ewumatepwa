@@ -1,3 +1,4 @@
+import 'package:ewumate/core/utils/normalize.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
@@ -6,9 +7,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../../core/data/data_providers.dart';
 import '../../../core/data/repos/local_first.dart';
+import '../../../core/repositories/academic_data_repository.dart';
 import '../../../core/services/portal_service.dart';
 import '../../../core/services/telemetry_service.dart';
 import '../../../core/config/supabase_config.dart';
@@ -17,28 +19,17 @@ import '../../../core/widgets/ewumate_app_bar.dart';
 import '../../../core/widgets/glass_kit.dart';
 import '../../../core/services/cache_service.dart';
 import '../../../core/providers/academic_providers.dart';
-import '../../../core/utils/refresh_utils.dart';
-import '../../advising/presentation/user_academic_providers.dart';
 import '../../auth/auth_providers.dart';
-import '../../onboarding/onboarding_repository.dart';
-import '../repositories/portal_sync_repository.dart';
-import 'portal_sync/widgets/portal_sync_start_view.dart';
-import 'portal_sync/widgets/portal_sync_connecting_view.dart';
-import 'portal_sync/widgets/portal_sync_ready_view.dart';
-import 'portal_sync/widgets/portal_sync_preview_view.dart';
-import 'portal_sync/widgets/portal_sync_syncing_view.dart';
-import 'portal_sync/widgets/portal_sync_complete_view.dart';
+import '../../onboarding/data/onboarding_repository.dart';
+import '../data/portal_sync_repository.dart';
+import '../../attendance/portal_attendance.dart';
 import '../../../core/widgets/onboarding_overlay.dart';
 import '../../../core/constants/onboarding_steps.dart';
+import '../../../core/utils/error_utils.dart';
+import '../../../core/utils/formatters.dart';
+import 'portal_sync/portal_sync_views.dart';
 
-enum PortalSyncStep {
-  startSync, // Step 1: User credentials
-  connecting, // Step 2 & 3: Connection & Real-time status checklist
-  syncReady, // Step 4: All data fetched, ready confirmation
-  dataPreview, // Step 5: Routine & courses preview
-  syncing, // Step 6: Saving data to database
-  syncComplete, // Step 7: Final success summary
-}
+enum PortalSyncStep { start, reading, preview, saving, done }
 
 class PortalSyncScreen extends ConsumerStatefulWidget {
   const PortalSyncScreen({super.key});
@@ -47,51 +38,35 @@ class PortalSyncScreen extends ConsumerStatefulWidget {
   ConsumerState<PortalSyncScreen> createState() => _PortalSyncScreenState();
 }
 
-class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen>
-    with TickerProviderStateMixin {
+class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen> {
   final _studentIdCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
-  bool _obscurePassword = true;
 
-  PortalSyncStep _currentStep = PortalSyncStep.startSync;
+  PortalSyncStep _currentStep = PortalSyncStep.start;
   String? _errorMessage;
 
   // Local Credential & Semester state
+  bool _rememberCredentials = false;
   List<Map<String, dynamic>> _availableSemesters = [];
   Map<String, dynamic>? _selectedSemester;
   bool _wasOnboarding = false;
 
-  // Connecting animation checklist progress (0 to 5)
-  int _fetchChecklistProgress = 0;
-  // Syncing database checklist progress (0 to 5)
-  int _syncChecklistProgress = 0;
+  // Parts saved so far, of four.
+  int _saved = 0;
 
   // Fetched Data from Portal
   PortalSyncResult? _portalData;
   List<Map<String, dynamic>> _azureParsedGrades = [];
+  dynamic _portalAttendance;
 
   // User Selection Checkboxes
   bool _syncActiveSchedule = true;
   bool _syncAcademicHistory = true;
   bool _syncProfileMetadata = false;
 
-  // Animation Controllers
-  late AnimationController _rotationCtrl;
-  late AnimationController _pulseCtrl;
-
   @override
   void initState() {
     super.initState();
-    _rotationCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 3),
-    )..repeat();
-
-    _pulseCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1400),
-    )..repeat(reverse: true);
-
     final profile = ref.read(profileProvider).value;
     final sid = profile?.studentId;
     if (sid != null && sid.isNotEmpty) {
@@ -102,6 +77,7 @@ class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen>
       _wasOnboarding = true;
     }
 
+    _loadSavedCredentials();
     _loadAvailableSemesters();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -115,17 +91,42 @@ class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen>
     });
   }
 
+  Future<void> _loadSavedCredentials() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final remember = prefs.getBool('portal_remember_credentials') ?? false;
+      if (remember) {
+        final savedId = prefs.getString('portal_local_saved_id') ?? '';
+        final savedPass = await PortalPasswordStore.read() ?? '';
+        if (mounted) {
+          setState(() {
+            _rememberCredentials = true;
+            if (savedId.isNotEmpty && _studentIdCtrl.text.isEmpty) {
+              _studentIdCtrl.text = savedId;
+            }
+            if (savedPass.isNotEmpty) {
+              _passwordCtrl.text = savedPass;
+            }
+          });
+        }
+      }
+    } catch (e) {
+      debugPrint('[PortalSyncScreen] Error loading saved credentials: $e');
+    }
+  }
+
   Future<void> _loadAvailableSemesters() async {
     try {
-      final res = await LocalFirst(ref.read(appDatabaseProvider)).rows(
-        'semesters',
-        compare: rowOrder('portal_semester_id', ascending: false),
-        server: () async => List<Map<String, dynamic>>.from(await Supabase.instance.client
-            .from('semesters')
-            .select('code, title, is_active, portal_semester_id')
-            .order('portal_semester_id', ascending: false)),
-      );
+      final res = await ref.read(academicDataRepositoryProvider).semesters();
+      res.sort(rowOrder('portal_semester_id', ascending: false));
       final list = List<Map<String, dynamic>>.from(res as List);
+      // "Active" is the student's own current semester; the list's flag can lag behind a switch.
+      final current = normSemester(await ref.read(currentSemesterCodeProvider.future));
+      if (list.any((s) => normSemester('${s['code']}') == current)) {
+        for (final (i, s) in list.indexed) {
+          list[i] = {...s, 'is_active': normSemester('${s['code']}') == current};
+        }
+      }
       if (mounted && list.isNotEmpty) {
         setState(() {
           _availableSemesters = list;
@@ -145,8 +146,6 @@ class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen>
   void dispose() {
     _studentIdCtrl.dispose();
     _passwordCtrl.dispose();
-    _rotationCtrl.dispose();
-    _pulseCtrl.dispose();
     super.dispose();
   }
 
@@ -156,39 +155,33 @@ class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen>
     final password = _passwordCtrl.text.trim();
 
     if (studentId.isEmpty || password.isEmpty) {
-      setState(() => _errorMessage = "Please enter both Student ID and Portal Password.");
+      setState(() => _errorMessage = 'Enter your student ID and portal password.');
       return;
+    }
+    final idError = studentIdError(studentId);
+    if (idError != null) {
+      setState(() => _errorMessage = idError);
+      return;
+    }
+
+    // Save/clear credentials locally on device according to _rememberCredentials (zero DB transmission)
+    try {
+      if (_rememberCredentials && !kIsWeb) {
+        await ref.read(portalAttendanceServiceProvider).saveCredentials(studentId, password);
+      } else {
+        await ref.read(portalAttendanceServiceProvider).forgetCredentials();
+      }
+    } catch (e) {
+      debugPrint('[PortalSyncScreen] Error saving local credentials: $e');
     }
 
     if (!mounted) return;
     TelemetryService.trackEvent('portal_sync_started');
 
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _errorMessage = null;
-      _currentStep = PortalSyncStep.connecting;
-      _fetchChecklistProgress = 1;
-    });
-
-    Timer? t1;
-    Timer? t2;
-    Timer? t3;
-
-    t1 = Timer(const Duration(milliseconds: 900), () {
-      if (mounted && _currentStep == PortalSyncStep.connecting) {
-        setState(() => _fetchChecklistProgress = 2);
-      }
-    });
-
-    t2 = Timer(const Duration(milliseconds: 2200), () {
-      if (mounted && _currentStep == PortalSyncStep.connecting) {
-        setState(() => _fetchChecklistProgress = 3);
-      }
-    });
-
-    t3 = Timer(const Duration(milliseconds: 4000), () {
-      if (mounted && _currentStep == PortalSyncStep.connecting) {
-        setState(() => _fetchChecklistProgress = 4);
-      }
+      _currentStep = PortalSyncStep.reading;
     });
 
     try {
@@ -215,12 +208,8 @@ class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen>
         body: jsonEncode(requestPayload),
       ).timeout(const Duration(seconds: 35));
 
-      t1.cancel();
-      t2.cancel();
-      t3.cancel();
-
       if (azureRes.statusCode != 200) {
-        String msg = 'Failed to connect to EWU portal (HTTP ${azureRes.statusCode}).';
+        String msg = 'The portal did not answer. Please try again in a minute.';
         try {
           final errBody = jsonDecode(azureRes.body);
           if (errBody is Map) {
@@ -254,8 +243,8 @@ class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen>
         return PortalEnrolledCourse.fromJson(c);
       }).toList();
 
-      final semCode = data['semester_code']?.toString() ?? _selectedSemester?['code']?.toString() ?? 'fall2026';
-      final semName = data['active_semester_name']?.toString() ?? _selectedSemester?['title']?.toString() ?? 'Fall 2026';
+      final semCode = data['semester_code']?.toString() ?? _selectedSemester?['code']?.toString() ?? termOn(DateTime.now());
+      final semName = data['active_semester_name']?.toString() ?? _selectedSemester?['title']?.toString() ?? semesterLabel(termOn(DateTime.now()));
       final semId = (data['active_semester_id'] as num?)?.toInt() ?? (_selectedSemester?['portal_semester_id'] as num?)?.toInt() ?? 0;
 
       final finalResult = PortalSyncResult(
@@ -271,21 +260,24 @@ class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen>
         setState(() {
           _portalData = finalResult;
           _azureParsedGrades = gradesList;
-          _fetchChecklistProgress = 5;
-          _currentStep = PortalSyncStep.syncReady;
+          _portalAttendance = data['attendance'];
+          _currentStep = PortalSyncStep.preview;
         });
       }
     } catch (e) {
-      t1.cancel();
-      t2.cancel();
-      t3.cancel();
       if (mounted) {
         setState(() {
-          _currentStep = PortalSyncStep.startSync;
-          _errorMessage = e.toString().replaceAll("Exception: ", "");
+          _currentStep = PortalSyncStep.start;
+          _errorMessage = _reason(e);
         });
       }
     }
+  }
+
+  /// The server's own words when it gave any.
+  static String _reason(Object e) {
+    final text = '$e'.replaceFirst('Exception: ', '');
+    return '$e'.startsWith('Exception: ') && text.length < 200 ? text : AuthErrorUtils.getFriendlyMessage(e);
   }
 
   /// Formats courses and sessions into weekly_grid_cache
@@ -441,13 +433,13 @@ class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen>
     final supabase = Supabase.instance.client;
     final user = supabase.auth.currentUser;
     if (user == null) {
-      setState(() => _errorMessage = "User is not authenticated.");
+      setState(() => _errorMessage = 'Please sign in again.');
       return;
     }
 
     setState(() {
-      _currentStep = PortalSyncStep.syncing;
-      _syncChecklistProgress = 1;
+      _currentStep = PortalSyncStep.saving;
+      _saved = 0;
       _errorMessage = null;
     });
 
@@ -456,20 +448,16 @@ class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen>
     final container = ProviderScope.containerOf(context, listen: false);
     final portalSyncRepo = ref.read(portalSyncRepositoryProvider);
     final cache = ref.read(cacheServiceProvider);
+    final attendanceSvc = ref.read(portalAttendanceServiceProvider);
     final onboardingRepo = ref.read(onboardingRepositoryProvider);
-    final sync = ref.read(syncCoordinatorProvider);
 
     try {
       final activeSemCode = result.semesterCode.isNotEmpty
-          ? CourseUtils.cleanSemester(result.semesterCode)
-          : CourseUtils.cleanSemester(result.activeSemesterName);
+          ? normSemester(result.semesterCode)
+          : normSemester(result.activeSemesterName);
 
       // 1. Fetch course names
       final courseNames = await portalSyncRepo.fetchCourseNames(activeSemCode);
-
-      // Step 1: Saving course routine
-      if (mounted) setState(() => _syncChecklistProgress = 1);
-      await Future.delayed(const Duration(milliseconds: 350));
 
       // 2. Active Semester Schedule & Enrollments (Smart Diff to protect user attendance, marks, and exceptions)
       if (_syncActiveSchedule && result.enrolledCourses.isNotEmpty) {
@@ -491,12 +479,7 @@ class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen>
         } catch (_) {}
       }
 
-      // Step 2 & 3: Updating faculty info & room details
-      if (mounted) setState(() => _syncChecklistProgress = 2);
-      await Future.delayed(const Duration(milliseconds: 300));
-
-      if (mounted) setState(() => _syncChecklistProgress = 3);
-      await Future.delayed(const Duration(milliseconds: 300));
+      if (mounted) setState(() => _saved = 1);
 
       // 3. Academic History & Grades
       if (_syncAcademicHistory && _azureParsedGrades.isNotEmpty) {
@@ -506,9 +489,18 @@ class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen>
         );
       }
 
-      // Step 4: Importing academic history
-      if (mounted) setState(() => _syncChecklistProgress = 4);
-      await Future.delayed(const Duration(milliseconds: 300));
+      // Class attendance from the portal, unless the student marks it by hand
+      try {
+        final mode = await attendanceSvc.mode();
+        if (mode != AttendanceMode.manual && _portalAttendance != null) {
+          final r = await attendanceSvc.apply(_portalAttendance);
+          if (r.courses > 0 && mode == null) await attendanceSvc.setMode(AttendanceMode.portal);
+        }
+      } catch (e) {
+        debugPrint('[PortalSyncScreen] Attendance import skipped: $e');
+      }
+
+      if (mounted) setState(() => _saved = 2);
 
       // 4. Profile Metadata Update with 4-Tier Program Resolution
       if (_syncProfileMetadata) {
@@ -520,24 +512,13 @@ class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen>
         await portalSyncRepo.markOnboardingCompleted(user.id);
       }
 
-      // Step 5: Finalizing calculations
-      if (mounted) setState(() => _syncChecklistProgress = 5);
-      await Future.delayed(const Duration(milliseconds: 400));
+      if (mounted) setState(() => _saved = 3);
 
       try {
         await onboardingRepo.recalculateStats(activeSemCode);
       } catch (_) {}
 
-      // The import wrote to the server directly. Screens read the local copy,
-      // so pull those changes before they re-read (a dropped course must not
-      // linger in the schedule or in advising). Offline: the next sync does it.
-      try {
-        await sync?.syncNow(force: true).timeout(const Duration(seconds: 20));
-      } catch (_) {}
-
       container.invalidate(profileProvider);
-      container.invalidate(excludedCourseCodesProvider);
-      RefreshUtils.refreshContainer(container);
 
       TelemetryService.trackEvent(
         'portal_sync_completed',
@@ -548,7 +529,7 @@ class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen>
 
       if (mounted) {
         setState(() {
-          _currentStep = PortalSyncStep.syncComplete;
+          _currentStep = PortalSyncStep.done;
         });
       }
     } catch (e, st) {
@@ -559,84 +540,61 @@ class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen>
       TelemetryService.recordError(e, st, context: 'portal_sync');
       if (mounted) {
         setState(() {
-          _currentStep = PortalSyncStep.dataPreview;
-          _errorMessage = e.toString().replaceAll("Exception: ", "");
+          _currentStep = PortalSyncStep.preview;
+          _errorMessage = _reason(e);
         });
       }
     }
   }
 
+  void _backToStart() => setState(() {
+        _currentStep = PortalSyncStep.start;
+        _errorMessage = null;
+      });
+
   @override
   Widget build(BuildContext context) {
-    return FullGradientScaffold(
-      appBar: EWUmateAppBar(
-        title: _currentStep == PortalSyncStep.dataPreview
-            ? "EWU Portal Preview"
-            : (_currentStep == PortalSyncStep.syncComplete ? "Sync Complete" : "EWU Portal Sync"),
-        showBack: true,
-      ),
-      body: SafeArea(
-        child: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 250),
-          child: _buildCurrentStepWidget(),
-        ),
-      ),
+    final step = _currentStep;
+    return EwuBack(
+      // Going back from the preview is one step, not out of the page.
+      onBack: step == PortalSyncStep.preview ? _backToStart : null,
+      child: switch (step) {
+        PortalSyncStep.start => PortalSyncStartView(
+            studentId: _studentIdCtrl,
+            password: _passwordCtrl,
+            problem: _errorMessage,
+            semesters: _availableSemesters,
+            semester: _selectedSemester,
+            onSemester: (s) => setState(() => _selectedSemester = s),
+            remember: kIsWeb ? null : _rememberCredentials,
+            onRemember: (v) => setState(() => _rememberCredentials = v),
+            onStart: _handleStartSync,
+          ),
+        PortalSyncStep.reading || PortalSyncStep.saving => FullGradientScaffold(
+            appBar: const EWUmateAppBar(title: 'Portal Sync', showBack: true),
+            body: step == PortalSyncStep.reading
+                ? const PortalSyncBusyView(title: 'Reading your portal', text: 'This can take half a minute.')
+                : PortalSyncBusyView(title: 'Saving to your app', text: 'Almost done.', progress: (_saved + 1) / 4),
+          ),
+        PortalSyncStep.preview => PortalSyncPreviewView(
+            result: _portalData!,
+            grades: _azureParsedGrades,
+            timetable: _syncActiveSchedule,
+            onTimetable: (v) => setState(() => _syncActiveSchedule = v),
+            history: _syncAcademicHistory,
+            onHistory: (v) => setState(() => _syncAcademicHistory = v),
+            problem: _errorMessage,
+            onSave: _applySync,
+            onBack: _backToStart,
+          ),
+        PortalSyncStep.done => PortalSyncDoneView(
+            courses: _syncActiveSchedule ? _portalData?.enrolledCourses.where((c) => !c.isInactive).length : null,
+            grades: _syncAcademicHistory ? _azureParsedGrades.length : null,
+            firstTime: _wasOnboarding,
+            onHome: () => context.go('/dashboard'),
+            onAgain: _backToStart,
+          ),
+      },
     );
-  }
-
-  Widget _buildCurrentStepWidget() {
-    switch (_currentStep) {
-      case PortalSyncStep.startSync:
-        return PortalSyncStartView(
-          studentIdController: _studentIdCtrl,
-          passwordController: _passwordCtrl,
-          obscurePassword: _obscurePassword,
-          onToggleObscurePassword: () => setState(() => _obscurePassword = !_obscurePassword),
-          errorMessage: _errorMessage,
-          onStartSync: _handleStartSync,
-          availableSemesters: _availableSemesters,
-          selectedSemester: _selectedSemester,
-          onSelectSemester: (sem) => setState(() => _selectedSemester = sem),
-        );
-
-      case PortalSyncStep.connecting:
-        return PortalSyncConnectingView(
-          pulseController: _pulseCtrl,
-          fetchChecklistProgress: _fetchChecklistProgress,
-        );
-
-      case PortalSyncStep.syncReady:
-        return PortalSyncReadyView(
-          onViewPreview: () => setState(() => _currentStep = PortalSyncStep.dataPreview),
-        );
-
-      case PortalSyncStep.dataPreview:
-        final result = _portalData;
-        if (result == null) return const SizedBox.shrink();
-        return PortalSyncPreviewView(
-          result: result,
-          syncActiveSchedule: _syncActiveSchedule,
-          onToggleSyncActiveSchedule: (val) => setState(() => _syncActiveSchedule = val),
-          syncAcademicHistory: _syncAcademicHistory,
-          onToggleSyncAcademicHistory: (val) => setState(() => _syncAcademicHistory = val),
-          azureParsedGradesCount: _azureParsedGrades.length,
-          onConfirmAndSync: _applySync,
-          onBack: () => setState(() => _currentStep = PortalSyncStep.startSync),
-        );
-
-      case PortalSyncStep.syncing:
-        return PortalSyncSyncingView(
-          rotationAnimation: _rotationCtrl,
-          syncChecklistProgress: _syncChecklistProgress,
-        );
-
-      case PortalSyncStep.syncComplete:
-        return PortalSyncCompleteView(
-          coursesCount: _portalData?.enrolledCourses.length ?? 0,
-          onGoToDashboard: () => context.go('/dashboard'),
-          onSyncAgain: () => setState(() => _currentStep = PortalSyncStep.startSync),
-          wasOnboarding: _wasOnboarding,
-        );
-    }
   }
 }

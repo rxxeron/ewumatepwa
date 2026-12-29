@@ -228,20 +228,42 @@ class ProfileRepository {
     );
   }
 
+  /// Calendar day in Asia/Dhaka (UTC+6, no daylight saving) as yyyy-MM-dd.
+  @visibleForTesting
+  static String dhakaDay(DateTime now) => now.toUtc().add(const Duration(hours: 6)).toIso8601String().substring(0, 10);
+
+  /// One `record_app_open` call per user per Dhaka day (the day is remembered
+  /// locally), which the server turns into that day's daily_activity row.
+  /// Failure (offline, function missing) is skipped and retried next launch.
+  Future<void> _recordDailyActivity(String userId, String appVersion) async {
+    final key = 'daily_activity_day:$userId';
+    final today = dhakaDay(DateTime.now());
+    if (await _db.getValue(key) == today) return;
+    try {
+      await _supabase.rpc('record_app_open', params: {'p_user_id': userId, 'p_app_version': appVersion});
+      await _db.setValue(key, today);
+    } catch (e) {
+      if (kDebugMode) debugPrint('[ProfileRepository] record_app_open skipped: $e');
+    }
+  }
+
   Stream<Profile?> streamProfile(String userId) => _db.watchRow('profiles', userId).map(_parse);
 
-  /// Once per app run (SessionGuardian). Identifies user and records version/session in PostHog.
+  /// Once per app run (SessionGuardian). Saves a changed app version and
+  /// identifies the user / session in PostHog.
   Future<void> recordActivity(String userId) async {
     try {
       final packageInfo = await PackageInfo.fromPlatform();
       final localProfile = await _db.getRow('profiles', userId);
       final currentVersion = packageInfo.version;
-      if (localProfile == null || localProfile['app_version'] != currentVersion) {
-        await _supabase.from('profiles').update({
-          'app_version': currentVersion,
-          'last_active_at': DateTime.now().toUtc().toIso8601String(),
-        }).eq('id', userId);
+      // Only the version, and only when it changed (once per update, not per
+      // launch). Activity is not written here: the server records one
+      // daily_activity row a day from record_app_open, and a profile write per
+      // launch rewrote the whole row and re-synced it to every device.
+      if (localProfile != null && localProfile['app_version'] != currentVersion) {
+        await _writer(userId).update('profiles', userId, {'app_version': currentVersion}, label: 'App version');
       }
+      await _recordDailyActivity(userId, currentVersion);
       await TelemetryService.identifyUser(
         userId,
         email: _supabase.auth.currentUser?.email,

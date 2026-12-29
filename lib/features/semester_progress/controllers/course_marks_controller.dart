@@ -2,9 +2,27 @@ import 'package:ewumate/core/utils/grade_helper.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/repositories/auth_repository.dart';
+import '../../../core/utils/marks_needed.dart';
 import '../../../core/utils/refresh_utils.dart';
 import '../semester_progress_repository.dart';
-import '../widgets/course_assessment_bars.dart';
+
+/// One part of a course: how many marks it carries and what the student got.
+class CoursePart {
+  final String label;
+  final TextEditingController outline;
+  final TextEditingController obtained;
+  final List<TextEditingController>? quizzes;
+  CoursePart(this.label, this.outline, this.obtained) : quizzes = null;
+  CoursePart.quizzes(this.label, this.outline, List<TextEditingController> this.quizzes)
+      : obtained = TextEditingController();
+
+  bool get isQuiz => quizzes != null;
+  double get max => double.tryParse(outline.text) ?? 0;
+  bool get isMarked => isQuiz
+      ? quizzes!.any((c) => double.tryParse(c.text) != null)
+      : double.tryParse(obtained.text) != null;
+  bool get tooMuch => !isQuiz && (double.tryParse(obtained.text) ?? 0) > max;
+}
 
 class CourseMarksController {
   final Map<String, dynamic> initialData;
@@ -203,135 +221,48 @@ class CourseMarksController {
     return total;
   }
 
-  String getExpectedGrade(double totalMark) => GradeHelper.gradeForMarks(
-        totalMark,
-        policy: GradeHelper.getPolicyForSemester(semesterCode),
-        finalObtained: double.tryParse(obtFinalCtrl.text),
-        finalMax: double.tryParse(distFinalCtrl.text),
+  String get policy => GradeHelper.getPolicyForSemester(semesterCode);
+
+  /// Every part of the course in the order it is shown.
+  late final List<CoursePart> parts = [
+    CoursePart.quizzes('Quizzes', distQuizCtrl, obtQuizzesCtrls),
+    CoursePart.quizzes('Short quizzes', distShortQuizCtrl, obtShortQuizzesCtrls),
+    CoursePart('Mid exam', distMidCtrl, obtMidCtrl),
+    CoursePart('Final exam', distFinalCtrl, obtFinalCtrl),
+    CoursePart('Assignment', distAssignmentCtrl, obtAssignmentCtrl),
+    CoursePart('Attendance', distAttendanceCtrl, obtAttendanceCtrl),
+    CoursePart('Lab', distLabCtrl, obtLabCtrl),
+    CoursePart('Project', distProjectCtrl, obtProjectCtrl),
+    CoursePart('Presentation', distPresentationCtrl, obtPresentationCtrl),
+    CoursePart('Viva', distVivaCtrl, obtVivaCtrl),
+    CoursePart('Term paper', distTermPaperCtrl, obtTermPaperCtrl),
+    CoursePart('Class performance', distClassPerfCtrl, obtClassPerfCtrl),
+    CoursePart('Optional 1', distOpt1Ctrl, obtOpt1Ctrl),
+    CoursePart('Optional 2', distOpt2Ctrl, obtOpt2Ctrl),
+    CoursePart('Optional 3', distOpt3Ctrl, obtOpt3Ctrl),
+  ];
+
+  /// Marks given so far, out of 100.
+  double getTotalEvaluated() => parts.where((p) => p.isMarked).fold(0, (sum, p) => sum + p.max);
+
+  MarksNeeded get marksNeeded => MarksNeeded(
+        grade: data['grade_goal']?.toString() ?? 'A',
+        policy: policy,
+        obtained: getTotalObtained(),
+        evaluated: getTotalEvaluated(),
       );
 
-  List<AssessmentCategoryItem> getBreakdownItems() {
-    return [
-      if ((double.tryParse(distMidCtrl.text) ?? 0) > 0)
-        AssessmentCategoryItem(
-          title: 'Mid Term',
-          obtained: double.tryParse(obtMidCtrl.text) ?? 0,
-          max: double.tryParse(distMidCtrl.text) ?? 0,
-        ),
-      if ((double.tryParse(distFinalCtrl.text) ?? 0) > 0)
-        AssessmentCategoryItem(
-          title: 'Final Exam',
-          obtained: double.tryParse(obtFinalCtrl.text) ?? 0,
-          max: double.tryParse(distFinalCtrl.text) ?? 0,
-        ),
-      if ((double.tryParse(distQuizCtrl.text) ?? 0) > 0)
-        AssessmentCategoryItem(
-          title: 'Quizzes',
-          obtained: calculateQuizzes(obtQuizzesCtrls),
-          max: double.tryParse(distQuizCtrl.text) ?? 0,
-        ),
-      if ((double.tryParse(distShortQuizCtrl.text) ?? 0) > 0)
-        AssessmentCategoryItem(
-          title: 'Short Quizzes',
-          obtained: calculateQuizzes(obtShortQuizzesCtrls),
-          max: double.tryParse(distShortQuizCtrl.text) ?? 0,
-        ),
-      if ((double.tryParse(distAttendanceCtrl.text) ?? 0) > 0)
-        AssessmentCategoryItem(
-          title: 'Attendance',
-          obtained: double.tryParse(obtAttendanceCtrl.text) ?? 0,
-          max: double.tryParse(distAttendanceCtrl.text) ?? 0,
-        ),
-      if ((double.tryParse(distAssignmentCtrl.text) ?? 0) > 0)
-        AssessmentCategoryItem(
-          title: 'Assignment',
-          obtained: double.tryParse(obtAssignmentCtrl.text) ?? 0,
-          max: double.tryParse(distAssignmentCtrl.text) ?? 0,
-        ),
-      if ((double.tryParse(distPresentationCtrl.text) ?? 0) > 0)
-        AssessmentCategoryItem(
-          title: 'Presentation',
-          obtained: double.tryParse(obtPresentationCtrl.text) ?? 0,
-          max: double.tryParse(distPresentationCtrl.text) ?? 0,
-        ),
-      if ((double.tryParse(distLabCtrl.text) ?? 0) > 0)
-        AssessmentCategoryItem(
-          title: 'Lab',
-          obtained: double.tryParse(obtLabCtrl.text) ?? 0,
-          max: double.tryParse(distLabCtrl.text) ?? 0,
-        ),
-      if ((double.tryParse(distProjectCtrl.text) ?? 0) > 0)
-        AssessmentCategoryItem(
-          title: 'Project',
-          obtained: double.tryParse(obtProjectCtrl.text) ?? 0,
-          max: double.tryParse(distProjectCtrl.text) ?? 0,
-        ),
-      if ((double.tryParse(distVivaCtrl.text) ?? 0) > 0)
-        AssessmentCategoryItem(
-          title: 'Viva',
-          obtained: double.tryParse(obtVivaCtrl.text) ?? 0,
-          max: double.tryParse(distVivaCtrl.text) ?? 0,
-        ),
-      if ((double.tryParse(distTermPaperCtrl.text) ?? 0) > 0)
-        AssessmentCategoryItem(
-          title: 'Term Paper',
-          obtained: double.tryParse(obtTermPaperCtrl.text) ?? 0,
-          max: double.tryParse(distTermPaperCtrl.text) ?? 0,
-        ),
-      if ((double.tryParse(distClassPerfCtrl.text) ?? 0) > 0)
-        AssessmentCategoryItem(
-          title: 'Class Performance',
-          obtained: double.tryParse(obtClassPerfCtrl.text) ?? 0,
-          max: double.tryParse(distClassPerfCtrl.text) ?? 0,
-        ),
-      if ((double.tryParse(distOpt1Ctrl.text) ?? 0) > 0)
-        AssessmentCategoryItem(
-          title: 'Optional 1',
-          obtained: double.tryParse(obtOpt1Ctrl.text) ?? 0,
-          max: double.tryParse(distOpt1Ctrl.text) ?? 0,
-        ),
-      if ((double.tryParse(distOpt2Ctrl.text) ?? 0) > 0)
-        AssessmentCategoryItem(
-          title: 'Optional 2',
-          obtained: double.tryParse(obtOpt2Ctrl.text) ?? 0,
-          max: double.tryParse(distOpt2Ctrl.text) ?? 0,
-        ),
-      if ((double.tryParse(distOpt3Ctrl.text) ?? 0) > 0)
-        AssessmentCategoryItem(
-          title: 'Optional 3',
-          obtained: double.tryParse(obtOpt3Ctrl.text) ?? 0,
-          max: double.tryParse(distOpt3Ctrl.text) ?? 0,
-        ),
-    ];
+  /// From Spring 2027 a final exam below 30% fails the course.
+  bool get finalTooLow {
+    final got = double.tryParse(obtFinalCtrl.text), max = double.tryParse(distFinalCtrl.text) ?? 0;
+    return policy == 'revised' && got != null && max > 0 && got < max * GradeHelper.revisedFinalPassShare;
   }
 
-  double getEvaluatedMax() {
-    double sum = 0;
-    void addIfEntered(TextEditingController dist, TextEditingController obt) {
-      final m = double.tryParse(dist.text) ?? 0;
-      if (m > 0 && obt.text.trim().isNotEmpty) sum += m;
-    }
-
-    addIfEntered(distMidCtrl, obtMidCtrl);
-    addIfEntered(distFinalCtrl, obtFinalCtrl);
-    addIfEntered(distAttendanceCtrl, obtAttendanceCtrl);
-    addIfEntered(distAssignmentCtrl, obtAssignmentCtrl);
-    addIfEntered(distPresentationCtrl, obtPresentationCtrl);
-    addIfEntered(distLabCtrl, obtLabCtrl);
-    addIfEntered(distProjectCtrl, obtProjectCtrl);
-    addIfEntered(distVivaCtrl, obtVivaCtrl);
-    addIfEntered(distTermPaperCtrl, obtTermPaperCtrl);
-    addIfEntered(distClassPerfCtrl, obtClassPerfCtrl);
-    addIfEntered(distOpt1Ctrl, obtOpt1Ctrl);
-    addIfEntered(distOpt2Ctrl, obtOpt2Ctrl);
-    addIfEntered(distOpt3Ctrl, obtOpt3Ctrl);
-
-    final qMax = double.tryParse(distQuizCtrl.text) ?? 0;
-    if (qMax > 0 && obtQuizzesCtrls.any((c) => c.text.trim().isNotEmpty)) sum += qMax;
-    final sqMax = double.tryParse(distShortQuizCtrl.text) ?? 0;
-    if (sqMax > 0 && obtShortQuizzesCtrls.any((c) => c.text.trim().isNotEmpty)) sum += sqMax;
-    return sum;
-  }
+  /// Everything typed on the page, to tell whether something is unsaved.
+  String get typed => [
+        for (final p in parts) ...[p.outline.text, p.obtained.text, ...?p.quizzes?.map((c) => c.text)],
+        quizStrategy, quizNCtrl.text, shortQuizNCtrl.text,
+      ].join('|');
 
   Future<void> saveMarks({
     required WidgetRef ref,

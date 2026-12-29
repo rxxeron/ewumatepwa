@@ -51,7 +51,7 @@ final class ScholarshipRepositoryProvider extends $FunctionalProvider<
 }
 
 String _$scholarshipRepositoryHash() =>
-    r'cec8e33e0c16fea0659855beabd638f33e40f589';
+    r'087c2401c4a0898f2d3bbf5a42ccc31af2c71e22';
 
 @ProviderFor(scholarshipPolicy)
 final scholarshipPolicyProvider = ScholarshipPolicyFamily._();

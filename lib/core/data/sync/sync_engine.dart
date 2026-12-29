@@ -38,6 +38,9 @@ typedef SemesterPicker = Future<Set<String>> Function(AppDatabase db, String use
 ///
 /// One run at a time: a call while running returns the running future and
 /// schedules exactly one more run afterwards (so a trigger is never lost).
+/// KeyValues key holding the last `sync_check` min_build (null: none).
+const serverMinBuildKey = 'server_min_build';
+
 class SyncEngine {
   final AppDatabase db;
   final SyncApi api;
@@ -45,6 +48,9 @@ class SyncEngine {
   final OutboxExecutor executor;
   final String userId;
   final SemesterPicker pickSemesters;
+
+  /// Semesters whose calendar alone is kept (the break is in the last one's).
+  final SemesterPicker pickCalendars;
   final int pageSize;
 
   SyncEngine({
@@ -56,7 +62,9 @@ class SyncEngine {
     SemesterPicker? pickSemesters,
     this.pageSize = 1000,
     this.maxParallel = 4,
-  }) : pickSemesters = pickSemesters ?? defaultSemesterPicker;
+    SemesterPicker? pickCalendars,
+  })  : pickSemesters = pickSemesters ?? defaultSemesterPicker,
+        pickCalendars = pickCalendars ?? (pickSemesters == null ? previousCalendarPicker : ((_, __) async => const {}));
 
   Future<SyncReport>? _running;
   bool _again = false;
@@ -73,6 +81,9 @@ class SyncEngine {
   static void _emit<T>(StreamController<T> c, T event) {
     if (!c.isClosed) c.add(event);
   }
+
+  /// Scope that carries app_config alone when the server publishes it.
+  static const configScope = 'config';
 
   List<String> get fixedScopes => [
         'meta',
@@ -152,6 +163,7 @@ class SyncEngine {
 
       // 2. What changed?
       final check = await api.check();
+      await db.setValue(serverMinBuildKey, check.minBuild?.toString());
 
       final pulled = <String>[];
       final errors = <String, String>{};
@@ -172,12 +184,17 @@ class SyncEngine {
       Future<void> together(Iterable<String> scopes) => Future.wait(scopes.map(handle));
 
       await handle(fixedScopes.first);
-      await together(fixedScopes.skip(1));
+      await together([
+        ...fixedScopes.skip(1),
+        // app_config's own scope, once the server has it (E1).
+        if (check.versions.containsKey(configScope)) configScope,
+      ]);
       await together([
         for (final sem in await pickSemesters(db, userId)) ...[
           ScopeCatalog.coursesScope(sem),
           ScopeCatalog.calendarScope(sem),
         ],
+        for (final sem in await pickCalendars(db, userId)) ScopeCatalog.calendarScope(sem),
       ]);
 
       final r = SyncReport(
@@ -203,21 +220,30 @@ class SyncEngine {
     }
   }
 
+  Future<bool> _isEmpty(List<ScopeTable> tables) async {
+    for (final t in tables) {
+      if ((await db.getRows(t.local)).isNotEmpty) return false;
+    }
+    return true;
+  }
+
   /// Returns true when the scope was pulled.
   Future<bool> _pullScopeIfChanged(String scope, SyncCheck check, bool force) async {
     final local = await (db.select(db.syncScopes)..where((t) => t.scope.equals(scope))).getSingleOrNull();
     final serverVersion = check.versions[scope];
     final upToDate = local?.cursor != null && local!.version == serverVersion && local.lastError == null;
-    if (upToDate && !force) return false;
+    final tables = ScopeCatalog.tablesFor(scope,
+        semesterTables: check.semesterTables, hasConfigScope: check.versions.containsKey(configScope));
+    // e.g. a semester without a calendar table yet. Nothing is remembered, so the
+    // table is read as soon as the server lists it (finding out costs no request).
+    if (tables.isEmpty) return false;
 
-    final tables = ScopeCatalog.tablesFor(scope, semesterTables: check.semesterTables);
-    if (tables.isEmpty) {
-      // e.g. a semester without a calendar table yet: remember the check so we do not ask again.
-      await _saveScope(scope, serverVersion, check.cursor);
-      return false;
-    }
+    // A table created after this scope was last checked has no version until its
+    // next change; without this its first rows would never arrive.
+    final neverRead = scope.startsWith('calendar:') && serverVersion == null && local?.cursor != null && await _isEmpty(tables);
+    if (upToDate && !force && !neverRead) return false;
 
-    String? since = local?.cursor;
+    String? since = neverRead ? null : local?.cursor;
     final tombstones = <(String, String)>[];
     if (since != null && tables.any((t) => t.style == PullStyle.delta)) {
       final ts = await _limited(() => api.tombstones(scope, since!));
@@ -261,10 +287,12 @@ class SyncEngine {
 
         if (full) {
           // Replace: drop local rows the server no longer has (keeping unsynced local edits).
+          // A full table belongs to one scope at a time, so match on the table alone:
+          // app_config rows left from `reference` are cleaned up by `config`.
           final keep = {for (final r in rows) t.rowIdOf(r)};
           final existing = await (db.selectOnly(db.syncedRows)
                 ..addColumns([db.syncedRows.rowId])
-                ..where(db.syncedRows.tbl.equals(t.local) & db.syncedRows.scope.equals(scope)))
+                ..where(db.syncedRows.tbl.equals(t.local)))
               .map((r) => r.read(db.syncedRows.rowId)!)
               .get();
           for (final id in existing) {
@@ -320,6 +348,15 @@ class SyncEngine {
   Future<void> dispose() async {
     await _reports.close();
     await _busy.close();
+  }
+
+  /// The semester before the current one of the user's track.
+  static Future<Set<String>> previousCalendarPicker(AppDatabase db, String userId) async {
+    final track = (await db.getRow('profiles', userId))?['track'] as String? ?? 'tri_semester';
+    final mine = (await db.getRows('active_semester')).where((r) => r['track'] == track).firstOrNull;
+    final before = previousSemester(mine?['current_semester_code'] as String?,
+        biSemester: track == 'bi_semester' || track == 'graduate_bi');
+    return {if (before != null) before};
   }
 
   /// Current + next semester of the user's track (from local `active_semester` and profile).

@@ -1,11 +1,20 @@
 import '../../../core/utils/course_utils.dart';
-import 'dart:async';
+import '../../../core/widgets/app_feedback.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../../../core/theme/ewu_theme_extension.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:google_fonts/google_fonts.dart';
-import '../../../core/theme/app_colors.dart';
+import '../../../core/academics/academic_stats.dart' show computeAcademicStats;
+import '../../../core/models/course_metadata.dart';
+import '../../../core/repositories/course_repository.dart';
+import '../../../core/theme/ewu_tokens.dart';
+import '../../../core/utils/marks_needed.dart';
+import '../../../core/utils/normalize.dart';
+import '../../../core/widgets/primitives/ewu_empty_state.dart';
+import '../../../core/widgets/primitives/ewu_form.dart';
+import '../../../core/widgets/primitives/ewu_group.dart';
+import '../../../core/widgets/primitives/ewu_pill_button.dart';
 import '../../../core/widgets/glass_kit.dart';
 import '../../../core/repositories/auth_repository.dart';
 import '../../../core/services/cache_service.dart';
@@ -14,10 +23,10 @@ import '../../semester_progress/semester_summary_providers.dart';
 import '../../../core/models/grade_scale.dart';
 import '../../../core/utils/error_utils.dart';
 import '../../../core/data/data_providers.dart';
-import '../../../core/data/repos/local_first.dart';
-import '../../../core/data/repos/local_writer.dart';
+import '../../../core/repositories/academic_data_repository.dart';
 import '../../auth/auth_providers.dart';
-import '../../../core/providers/supabase_provider.dart';
+import '../../advising/advising_routes.dart';
+import '../../../core/widgets/ewu_campus.dart';
 
 // Provides the list of enrollments needing grades (filtered by blocking logic)
 final pendingGradesProvider = FutureProvider<List<Map<String, dynamic>>>((
@@ -36,37 +45,10 @@ final pendingGradesProvider = FutureProvider<List<Map<String, dynamic>>>((
     // 1. Fetch Active Semester configuration
     final track = CourseUtils.normalizeTrack(profile.track ?? profile.semesterType);
 
-    final client = ref.read(supabaseClientProvider);
-    final local = LocalFirst(ref.read(appDatabaseProvider), userId: user.id);
-    final activeSemRes = await local.row(
-      'active_semester',
-      where: (r) => r['track'] == track,
-      server: () => client
-          .from('active_semester')
-          .select('current_semester_code, next_semester_code, grade_submission_start, grade_submission_deadline')
-          .eq('track', track)
-          .maybeSingle(),
-    );
+    final data = ref.read(academicDataRepositoryProvider);
+    final activeSemRes = await data.activeSemester(track);
 
-    // 2. The student's courses, and the grades already saved
-    final enrollments = await local.rows(
-      'enrollments',
-      where: (r) => r['user_id'] == user.id,
-      server: () async => List<Map<String, dynamic>>.from(await client
-          .from('enrollments')
-          .select('id, course_code, section, semester_code, status, grade')
-          .eq('user_id', user.id)),
-    );
-    final completed = await local.rows(
-      'completed_courses',
-      where: (r) => r['user_id'] == user.id,
-      server: () async => List<Map<String, dynamic>>.from(await client
-          .from('completed_courses')
-          .select('course_code, semester_code')
-          .eq('user_id', user.id)),
-    );
-
-    // 3. The same rule that sends the student here, so the page is never empty.
+    final enrollments = await data.myEnrollments();
     // Without the semester's settings only courses still marked enrolled are certain.
     final filteredData = activeSemRes == null
         ? enrollments.where((r) => r['status'] == 'enrolled' && r['grade'] == null).toList()
@@ -74,7 +56,7 @@ final pendingGradesProvider = FutureProvider<List<Map<String, dynamic>>>((
             track: track,
             active: activeSemRes,
             enrollments: enrollments,
-            completedCourses: completed,
+            completedCourses: await data.myCompletedCourses(),
             now: DateTime.now(),
           );
 
@@ -100,19 +82,6 @@ class GradeEntryScreen extends ConsumerStatefulWidget {
 class _GradeEntryScreenState extends ConsumerState<GradeEntryScreen> {
   final Map<String, String> _selectedGrades = {};
   bool _isSaving = false;
-  Timer? _refreshTimer;
-
-  @override
-  void initState() {
-    super.initState();
-    // No polling: this screen's data is local and updates when the sync engine pulls a change.
-  }
-
-  @override
-  void dispose() {
-    _refreshTimer?.cancel();
-    super.dispose();
-  }
 
   double _getDynamicGradePoint(String grade, List<GradeScale> scale, String semesterCode) {
     final policy = GradeHelper.getPolicyForSemester(semesterCode);
@@ -126,67 +95,33 @@ class _GradeEntryScreenState extends ConsumerState<GradeEntryScreen> {
 
   Future<void> _submitGrades(List<Map<String, dynamic>> pendingGrades, List<GradeScale> scale) async {
     if (_selectedGrades.length < pendingGrades.length) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Please select a grade for all courses.', style: GoogleFonts.sora()),
-        ),
-      );
+      showAppSnackBar(context, 'Please select a grade for all courses.', kind: AppSnackKind.warning);
       return;
     }
 
     setState(() => _isSaving = true);
-
-    final outbox = ref.read(outboxProvider);
-    final writer = ref.read(localWriterProvider);
-    final supabase = ref.read(supabaseClientProvider);
+    final academicData = ref.read(academicDataRepositoryProvider);
     final sync = ref.read(syncCoordinatorProvider);
 
     try {
-      final queuedBefore = await outbox.lastId();
       for (final enrollment in pendingGrades) {
-        final eid = enrollment['id'];
+        final eid = '${enrollment['id']}';
         final grade = _selectedGrades[eid];
         if (grade == null) continue;
 
-        final status = grade == 'W'
-            ? 'withdrawn'
-            : (grade == 'I' ? 'incomplete' : 'completed');
-        final values = {
-          'grade': grade,
-          'grade_points': _getDynamicGradePoint(grade, scale, enrollment['semester_code'] ?? ''),
-          'status': status,
-        };
         // Through the outbox: the local row changes at once and the server
         // update is sent by the sync below (or the next one, if offline).
-        if (writer != null) {
-          await writer.update('enrollments', '$eid', values, label: 'Grade entry');
-        } else {
-          await supabase.from('enrollments').update(values).eq('id', eid);
-        }
+        await academicData.setEnrollmentGrade(
+              eid,
+              grade: grade,
+              gradePoints: _getDynamicGradePoint(grade, scale, enrollment['semester_code'] ?? ''),
+            );
       }
 
+      // Sync local Drift before routing to '/' so requiresGradeEntryProvider sees updated grades.
       try {
         await sync?.syncNow(force: true).timeout(const Duration(seconds: 10));
       } catch (_) {}
-
-      // The server refused a grade: the outbox has already put the row back,
-      // so stay here and say why. Ops still queued (offline) are not refusals;
-      // they are sent on the next sync.
-      final rejected = await outbox.failedAfter(
-        queuedBefore,
-        tbl: 'enrollments',
-        rowIds: [for (final e in pendingGrades) '${e['id']}'],
-      );
-      if (rejected.isNotEmpty) {
-        if (mounted) {
-          ref.invalidate(pendingGradesProvider);
-          final reason = rejected.first.lastError ?? 'The server did not accept the grade.';
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Could not save grades: $reason', style: GoogleFonts.sora())),
-          );
-        }
-        return;
-      }
 
       if (mounted) {
         ref.invalidate(pendingGradesProvider);
@@ -196,424 +131,214 @@ class _GradeEntryScreenState extends ConsumerState<GradeEntryScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AuthErrorUtils.getFriendlyMessage(e), style: GoogleFonts.sora())),
-        );
+        showAppSnackBar(context, AuthErrorUtils.getFriendlyMessage(e), kind: AppSnackKind.error);
       }
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }
   }
 
+  Future<void> _openPortal() async {
+    await context.push(AdvisingHub.tab(AdvisingHubTab.portal));
+    if (mounted) ref.invalidate(pendingGradesProvider);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final pendingAsync = ref.watch(pendingGradesProvider);
-    final scaleAsync = ref.watch(gradeScaleListProvider);
+    final pending = ref.watch(pendingGradesProvider);
+    final scale = ref.watch(gradeScaleListProvider);
+    final error = pending.error ?? scale.error;
+    if (error != null && !(pending.hasValue && scale.hasValue)) {
+      return EwuFormPage(
+        title: 'Final grades',
+        bottom: [EwuPillButton(label: 'Try again', height: 52, onPressed: () => ref.invalidate(pendingGradesProvider))],
+        children: [
+          EwuEmptyState(
+            icon: Icons.cloud_off_rounded,
+            title: 'Could not load your courses',
+            subtitle: AuthErrorUtils.getFriendlyMessage(error),
+          ),
+        ],
+      );
+    }
+    final courses = pending.value, grades = scale.value;
+    if (courses == null || grades == null) return const FullGradientScaffold(body: EwuLoading());
+    if (courses.isEmpty) {
+      return EwuFormPage(
+        title: 'Final grades',
+        bottom: const [],
+        children: [
+          const SizedBox(height: 60),
+          EwuEmptyState(
+            icon: Icons.done_all_rounded,
+            title: 'Every grade is in',
+            subtitle: 'Nothing to add right now.',
+            actionLabel: 'Go to Home',
+            onAction: () => context.go('/dashboard'),
+          ),
+        ],
+      );
+    }
+    return FinalGradesForm(
+      courses: courses,
+      scale: grades,
+      picked: _selectedGrades,
+      saving: _isSaving,
+      onPick: (id, grade) => setState(() => _selectedGrades[id] = grade),
+      onSave: () => _submitGrades(courses, grades),
+      onPortal: _openPortal,
+    );
+  }
+}
+
+/// CGPA once the picked grades are added to the finished courses; null while
+/// none is picked. The key is one `course|semester|grade` per line: text, so
+/// the same picks are the same provider on every rebuild.
+final cgpaWithGradesProvider = FutureProvider.autoDispose.family<double?, String>((ref, picks) async {
+  final uid = ref.watch(currentUserProvider)?.id;
+  if (uid == null || picks.isEmpty) return null;
+  final done = await ref.watch(academicDataRepositoryProvider).myCompletedCourses();
+  final credits = {for (final m in await ref.watch(allCoursesProvider.future)) normCourse(m.code): m.creditVal};
+  return computeAcademicStats(uid, [
+    ...done,
+    for (final [code, semester, grade] in picks.split('\n').map((l) => l.split('|')))
+      {
+        'user_id': uid,
+        'course_code': code,
+        'semester_code': semester,
+        'grade': grade,
+        'credits': credits[normCourse(code)] ?? 3.0,
+        'grade_point': GradeHelper.getGradePoint(grade, semesterCode: semester),
+      },
+  ]).totals.cgpa;
+});
+
+/// One grade for each course that is still waiting for one.
+class FinalGradesForm extends ConsumerWidget {
+  final List<Map<String, dynamic>> courses;
+  final List<GradeScale> scale;
+  final Map<String, String> picked;
+  final bool saving;
+  final void Function(String id, String grade) onPick;
+  final VoidCallback onSave;
+  final VoidCallback onPortal;
+  const FinalGradesForm({
+    super.key,
+    required this.courses,
+    required this.scale,
+    required this.picked,
+    required this.saving,
+    required this.onPick,
+    required this.onSave,
+    required this.onPortal,
+  });
+
+  List<String> _gradesFor(String semester) {
+    final policy = GradeHelper.getPolicyForSemester(semester);
+    final order = [...GradeHelper.gradesFor(policy), 'W', 'I', 'R'];
+    final served = {for (final s in scale) if (s.policy == policy) s.grade};
+    return {...order, ...served}.toList();
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.ewuColors;
+    final meta = {for (final m in ref.watch(allCoursesProvider).value ?? const <CourseMetadata>[]) normCourse(m.code): m};
+    final semesters = {for (final e in courses) semesterLabel('${e['semester_code'] ?? ''}')};
+    final one = semesters.length == 1 ? semesters.first : null;
+    final cgpa = ref
+        .watch(cgpaWithGradesProvider([
+          for (final e in courses)
+            if (picked['${e['id']}'] case final g?) '${e['course_code']}|${e['semester_code']}|$g',
+        ].join('\n')))
+        .value;
+    final missing = courses.where((e) => picked['${e['id']}'] == null).length;
 
     return FullGradientScaffold(
-      appBar: AppBar(
-        title: Text(
-          'Update Results',
-          style: GoogleFonts.sora(fontWeight: FontWeight.w700, fontSize: 20, color: Colors.white),
-        ),
-        centerTitle: true,
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        automaticallyImplyLeading: false,
-        actions: [
-          IconButton(
-            tooltip: "Auto-Fetch from Portal",
-            icon: Container(
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: AppColors.primaryCyan.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: const Icon(Icons.cloud_sync_rounded, color: AppColors.primaryCyan, size: 20),
-            ),
-            onPressed: () async {
-              await context.push('/portal-sync');
-              if (!mounted) return;
-              ref.invalidate(pendingGradesProvider);
-            },
-          ),
-          const SizedBox(width: 8),
-        ],
-      ),
-      body: RefreshIndicator(
-        onRefresh: () async {
-          // The list is read locally: pull server changes (a grade entered on
-          // another device) first. A failed sync keeps the local list.
-          try {
-            await ref.read(syncCoordinatorProvider)?.syncNow(force: true).timeout(const Duration(seconds: 20));
-          } catch (_) {}
-          if (!mounted) return;
-          ref.invalidate(pendingGradesProvider);
-        },
-        color: AppColors.primaryCyan,
-        backgroundColor: AppColors.surfaceNavyBlue,
-        child: scaleAsync.when(
-          loading: () => const Center(child: CircularProgressIndicator(color: AppColors.primaryCyan)),
-          error: (e, st) => Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24.0),
-              child: Text(
-                AuthErrorUtils.getFriendlyMessage(e),
-                textAlign: TextAlign.center,
-                style: GoogleFonts.sora(color: Colors.redAccent),
-              ),
-            ),
-          ),
-          data: (scale) => pendingAsync.when(
-            loading: () => const Center(child: CircularProgressIndicator(color: AppColors.primaryCyan)),
-            error: (e, st) => SingleChildScrollView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              child: Container(
-                height: 500,
-                alignment: Alignment.center,
-                padding: const EdgeInsets.all(24),
-                child: Text(
-                  AuthErrorUtils.getFriendlyMessage(e),
-                  textAlign: TextAlign.center,
-                  style: GoogleFonts.sora(color: Colors.white70),
-                ),
-              ),
-            ),
-            data: (pending) {
-              if (pending.isEmpty) {
-                return SingleChildScrollView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  child: SizedBox(
-                    height: MediaQuery.of(context).size.height * 0.7,
-                    child: Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 68,
-                            height: 68,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF10B981).withValues(alpha: 0.1),
-                              shape: BoxShape.circle,
-                              border: Border.all(color: const Color(0xFF10B981).withValues(alpha: 0.25), width: 1.5),
+      appBar: AppBar(title: Text(one == null ? 'Final grades' : '$one grades'), automaticallyImplyLeading: false),
+      body: SafeArea(
+        child: Column(
+          children: [
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(EwuSpace.lg, EwuSpace.xs, EwuSpace.lg, EwuSpace.md),
+                children: [
+                  Text('Add your final grades', style: EwuText.display(c.textPrimary)),
+                  const SizedBox(height: EwuSpace.xs),
+                  Text('Your CGPA and next courses depend on them.', style: EwuText.body(c.textSecondary)),
+                  const SizedBox(height: EwuSpace.md),
+                  EwuGroup(
+                    children: [
+                      for (final e in courses)
+                        () {
+                          final id = '${e['id']}', code = '${e['course_code'] ?? ''}', semester = '${e['semester_code'] ?? ''}';
+                          final m = meta[normCourse(code)];
+                          final grade = picked[id];
+                          return PopupMenuButton<String>(
+                            tooltip: 'Grade for $code',
+                            initialValue: grade,
+                            enabled: !saving,
+                            position: PopupMenuPosition.under,
+                            onSelected: (g) => onPick(id, g),
+                            itemBuilder: (_) => [for (final g in _gradesFor(semester)) PopupMenuItem(value: g, child: Text(g))],
+                            child: EwuRow(
+                              title: m?.name ?? code,
+                              subtitle: [
+                                if (m != null) code,
+                                if (m != null) '${MarksNeeded.number(m.creditVal)} credits',
+                                if (one == null) semesterLabel(semester),
+                              ].join(', '),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(grade ?? 'Choose',
+                                      style: grade == null
+                                          ? EwuText.body(c.accent, weight: FontWeight.w600)
+                                          : EwuText.headline(c.textPrimary)),
+                                  const SizedBox(width: 4),
+                                  Icon(Icons.expand_more_rounded, size: 20, color: c.textMuted),
+                                ],
+                              ),
                             ),
-                            child: const Icon(Icons.check_circle_outline_rounded, size: 34, color: Color(0xFF10B981)),
-                          ),
-                          const SizedBox(height: 18),
-                          Text(
-                            'All Grades Updated!',
-                            style: GoogleFonts.sora(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            'No courses currently require grade submission.',
-                            style: GoogleFonts.sora(color: AppColors.secondaryText, fontSize: 13),
-                          ),
-                          const SizedBox(height: 20),
-                          FilledButton(
-                            onPressed: () => context.go('/dashboard'),
-                            style: FilledButton.styleFrom(backgroundColor: AppColors.primaryCyan, foregroundColor: Colors.black),
-                            child: Text('Continue to Dashboard', style: GoogleFonts.sora(fontWeight: FontWeight.w700)),
-                          ),
+                          );
+                        }(),
+                    ],
+                  ),
+                  if (cgpa != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(4, EwuSpace.md, 4, 0),
+                      child: Row(
+                        children: [
+                          Expanded(child: Text('CGPA with these grades', style: EwuText.body(c.textSecondary))),
+                          Text(cgpa.toStringAsFixed(2), style: EwuText.title(c.textPrimary, tabular: true)),
                         ],
                       ),
                     ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(EwuSpace.lg, EwuSpace.xs, EwuSpace.lg, EwuSpace.md),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  EwuPillButton(
+                    label: missing == 0 ? 'Save grades' : '$missing left to choose',
+                    height: 52,
+                    isLoading: saving,
+                    onPressed: saving || missing > 0 ? null : onSave,
                   ),
-                );
-              }
-
-              return SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 8.0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // Notice banner
-                      GlassContainer(
-                        borderRadius: 18,
-                        padding: const EdgeInsets.all(16),
-                        child: Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF59E0B).withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: const Icon(Icons.warning_amber_rounded, color: Color(0xFFF59E0B), size: 24),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Text(
-                                'Final grade submission deadline has passed. Please record your course grades or auto-sync from the portal to continue.',
-                                style: GoogleFonts.sora(color: Colors.white.withValues(alpha: 0.85), fontSize: 12, height: 1.45),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-
-                      // Auto-sync button banner
-                      GestureDetector(
-                        onTap: () async {
-                          await context.push('/portal-sync');
-              if (!mounted) return;
-                          ref.invalidate(pendingGradesProvider);
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              colors: [
-                                AppColors.primaryCyan.withValues(alpha: 0.15),
-                                AppColors.secondarySoftBlue.withValues(alpha: 0.08),
-                              ],
-                            ),
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: AppColors.primaryCyan.withValues(alpha: 0.3)),
-                          ),
-                          child: Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.all(8),
-                                decoration: BoxDecoration(
-                                  color: AppColors.primaryCyan.withValues(alpha: 0.2),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: const Icon(Icons.auto_fix_high_rounded, color: AppColors.primaryCyan, size: 20),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'Auto-Fetch Results from Portal',
-                                      style: GoogleFonts.sora(
-                                        color: AppColors.primaryCyan,
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 13,
-                                      ),
-                                    ),
-                                    Text(
-                                      'Automatically import grades with one tap',
-                                      style: GoogleFonts.sora(
-                                        color: AppColors.secondaryText,
-                                        fontSize: 11,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const Icon(Icons.chevron_right_rounded, color: AppColors.primaryCyan),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 20),
-
-                      Row(
-                        children: [
-                          const Icon(Icons.pending_actions_rounded, color: AppColors.primaryCyan, size: 18),
-                          const SizedBox(width: 8),
-                          Text(
-                            'PENDING COURSES (${pending.length})',
-                            style: GoogleFonts.sora(
-                              color: AppColors.secondaryText,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 1.2,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-
-                      Expanded(
-                        child: ListView.builder(
-                          physics: const BouncingScrollPhysics(),
-                          itemCount: pending.length,
-                          itemBuilder: (context, index) {
-                            final item = pending[index];
-                            final courseCode = item['course_code'];
-                            final eid = item['id'];
-                            final isSelected = _selectedGrades[eid] != null;
-
-                            return Container(
-                              margin: const EdgeInsets.only(bottom: 12),
-                              decoration: BoxDecoration(
-                                color: isSelected
-                                    ? AppColors.surfaceNavyBlue.withValues(alpha: 0.85)
-                                    : AppColors.surfaceNavyBlue.withValues(alpha: 0.5),
-                                borderRadius: BorderRadius.circular(18),
-                                border: Border.all(
-                                  color: isSelected
-                                      ? AppColors.primaryCyan.withValues(alpha: 0.4)
-                                      : Colors.white.withValues(alpha: 0.08),
-                                  width: isSelected ? 1.5 : 1.0,
-                                ),
-                                boxShadow: isSelected
-                                    ? [
-                                        BoxShadow(
-                                          color: AppColors.primaryCyan.withValues(alpha: 0.15),
-                                          blurRadius: 10,
-                                          offset: const Offset(0, 3),
-                                        ),
-                                      ]
-                                    : null,
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,  
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Container(
-                                          width: 40,
-                                          height: 40,
-                                          decoration: BoxDecoration(
-                                            color: isSelected
-                                                ? AppColors.primaryCyan.withValues(alpha: 0.15)
-                                                : Colors.white.withValues(alpha: 0.05),
-                                            borderRadius: BorderRadius.circular(12),
-                                            border: Border.all(
-                                              color: isSelected
-                                                  ? AppColors.primaryCyan.withValues(alpha: 0.3)
-                                                  : Colors.white.withValues(alpha: 0.08),
-                                            ),
-                                          ),
-                                          child: Icon(
-                                            isSelected ? Icons.check_rounded : Icons.menu_book_rounded,
-                                            color: isSelected ? AppColors.primaryCyan : Colors.white54,
-                                            size: 20,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 14),
-                                        Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              courseCode,
-                                              style: GoogleFonts.sora(
-                                                color: Colors.white,
-                                                fontSize: 16,
-                                                fontWeight: FontWeight.w700,
-                                              ),
-                                            ),
-                                            Text(
-                                              item['semester_code'] ?? 'Semester',
-                                              style: GoogleFonts.sora(
-                                                color: AppColors.secondaryText,
-                                                fontSize: 11,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ],
-                                    ),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                                      decoration: BoxDecoration(
-                                        color: AppColors.surfaceNavyBlue,
-                                        borderRadius: BorderRadius.circular(12),
-                                        border: Border.all(
-                                          color: isSelected
-                                              ? AppColors.primaryCyan
-                                              : Colors.white.withValues(alpha: 0.12),
-                                        ),
-                                      ),
-                                      child: DropdownButtonHideUnderline(
-                                        child: DropdownButton<String>(
-                                          value: _selectedGrades[eid],
-                                          hint: Text(
-                                            'Select Grade',
-                                            style: GoogleFonts.sora(color: AppColors.secondaryText, fontSize: 13),
-                                          ),
-                                          icon: const Icon(Icons.arrow_drop_down_rounded, color: AppColors.primaryCyan),
-                                          dropdownColor: AppColors.surfaceNavyBlue,
-                                          borderRadius: BorderRadius.circular(12),
-                                          items: scale
-                                              .where((s) => s.policy == GradeHelper.getPolicyForSemester(item['semester_code'] ?? ''))
-                                              .map((s) => s.grade)
-                                              .toSet() 
-                                              .followedBy(['W', 'I', 'R']) 
-                                              .toSet() 
-                                              .map((g) {
-                                            return DropdownMenuItem(
-                                              value: g,
-                                              child: Text(
-                                                g,
-                                                style: GoogleFonts.sora(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
-                                              ),
-                                            );
-                                          }).toList(),
-                                          onChanged: (val) {
-                                            if (val != null) {
-                                              setState(() => _selectedGrades[eid] = val); 
-                                            }
-                                          },
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-
-                      const SizedBox(height: 16),
-                      Container(
-                        width: double.infinity,
-                        height: 52,
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            colors: [AppColors.primaryCyan, AppColors.secondarySoftBlue],
-                          ),
-                          borderRadius: BorderRadius.circular(16),
-                          boxShadow: [
-                            BoxShadow(
-                              color: AppColors.primaryCyan.withValues(alpha: 0.3),
-                              blurRadius: 10,
-                              offset: const Offset(0, 3),
-                            ),
-                          ],
-                        ),
-                        child: ElevatedButton(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.transparent,
-                            shadowColor: Colors.transparent,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
-                            ),
-                          ),
-                          onPressed: _isSaving ? null : () => _submitGrades(pending, scale), 
-                          child: _isSaving
-                              ? const SizedBox(
-                                  height: 20,
-                                  width: 20,
-                                  child: CircularProgressIndicator(color: AppColors.primaryNavy, strokeWidth: 2.5),
-                                )
-                              : Text(
-                                  'Confirm & Unlock Dashboard',
-                                  style: GoogleFonts.sora(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w700,
-                                    color: AppColors.primaryNavy,
-                                  ),
-                                ),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                    ],
+                  const SizedBox(height: EwuSpace.sm),
+                  EwuPillButton(
+                    label: 'Fetch from the portal',
+                    height: 52,
+                    variant: EwuButtonVariant.secondary,
+                    onPressed: saving ? null : onPortal,
                   ),
-                ),
-              );
-            },
-          ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );

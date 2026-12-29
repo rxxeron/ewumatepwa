@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../core/theme/ewu_theme_extension.dart';
+import '../../../core/theme/app_colors.dart';
 
 /// Interactive overdue task decision checkpoint widget.
 class DashboardOverdueCheckpoint extends StatefulWidget {
@@ -44,7 +45,7 @@ class _DashboardOverdueCheckpointState extends State<DashboardOverdueCheckpoint>
           padding: const EdgeInsets.only(bottom: 12),
           child: Row(
             children: [
-              const Icon(Icons.history_toggle_off_rounded, color: Colors.orangeAccent),
+              Icon(Icons.history_toggle_off_rounded, color: context.ewuColors.warning),
               const SizedBox(width: 10),
               Text(
                 "Task Checkpoint",
@@ -76,7 +77,7 @@ class _DashboardOverdueCheckpointState extends State<DashboardOverdueCheckpoint>
         borderRadius: BorderRadius.circular(20),
         border: Border.all(
           color: isPromptingReschedule
-              ? Colors.orangeAccent.withValues(alpha: 0.4)
+              ? context.ewuColors.warning.withValues(alpha: 0.4)
               : colors.borderSubtle,
         ),
       ),
@@ -89,7 +90,7 @@ class _DashboardOverdueCheckpointState extends State<DashboardOverdueCheckpoint>
                   Text(
                     "Want to reschedule this task for another time?",
                     textAlign: TextAlign.center,
-                    style: GoogleFonts.sora(
+                    style: GoogleFonts.inter(
                       color: colors.primaryText,
                       fontWeight: FontWeight.w600,
                       fontSize: 14,
@@ -106,7 +107,7 @@ class _DashboardOverdueCheckpointState extends State<DashboardOverdueCheckpoint>
                         },
                         child: Text(
                           "No, hide it",
-                          style: GoogleFonts.sora(
+                          style: GoogleFonts.inter(
                             color: colors.secondaryText,
                             fontSize: 13,
                           ),
@@ -115,15 +116,15 @@ class _DashboardOverdueCheckpointState extends State<DashboardOverdueCheckpoint>
                       const SizedBox(width: 16),
                       ElevatedButton(
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.orangeAccent,
-                          foregroundColor: Colors.black,
+                          backgroundColor: context.ewuColors.warning,
+                          foregroundColor: AppColors.onAccent,
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                         ),
                         onPressed: () => widget.onReschedule(task),
                         child: Text(
                           "Yes, Reschedule",
-                          style: GoogleFonts.sora(fontWeight: FontWeight.bold, fontSize: 13),
+                          style: GoogleFonts.inter(fontWeight: FontWeight.bold, fontSize: 13),
                         ),
                       ),
                     ],
@@ -139,10 +140,10 @@ class _DashboardOverdueCheckpointState extends State<DashboardOverdueCheckpoint>
                       Container(
                         padding: const EdgeInsets.all(8),
                         decoration: BoxDecoration(
-                          color: Colors.orangeAccent.withValues(alpha: 0.12),
+                          color: context.ewuColors.warning.withValues(alpha: 0.12),
                           shape: BoxShape.circle,
                         ),
-                        child: const Icon(Icons.priority_high_rounded, color: Colors.orangeAccent, size: 18),
+                        child: Icon(Icons.priority_high_rounded, color: context.ewuColors.warning, size: 18),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
@@ -151,7 +152,7 @@ class _DashboardOverdueCheckpointState extends State<DashboardOverdueCheckpoint>
                           children: [
                             Text(
                               task['title']?.toString() ?? 'Untitled Task',
-                              style: GoogleFonts.sora(
+                              style: GoogleFonts.inter(
                                 color: colors.primaryText,
                                 fontWeight: FontWeight.w600,
                                 fontSize: 14,
@@ -160,7 +161,7 @@ class _DashboardOverdueCheckpointState extends State<DashboardOverdueCheckpoint>
                             const SizedBox(height: 2),
                             Text(
                               "Deadline has passed. What happened?",
-                              style: GoogleFonts.sora(
+                              style: GoogleFonts.inter(
                                 color: colors.secondaryText,
                                 fontSize: 12,
                               ),
@@ -176,7 +177,7 @@ class _DashboardOverdueCheckpointState extends State<DashboardOverdueCheckpoint>
                       Expanded(
                         child: OutlinedButton(
                           style: OutlinedButton.styleFrom(
-                            side: BorderSide(color: Colors.redAccent.withValues(alpha: 0.5)),
+                            side: BorderSide(color: context.ewuColors.error.withValues(alpha: 0.5)),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                             padding: const EdgeInsets.symmetric(vertical: 10),
                           ),
@@ -185,7 +186,7 @@ class _DashboardOverdueCheckpointState extends State<DashboardOverdueCheckpoint>
                           },
                           child: Text(
                             "Missed",
-                            style: GoogleFonts.sora(color: Colors.redAccent, fontWeight: FontWeight.w600),
+                            style: GoogleFonts.sora(color: context.ewuColors.error, fontWeight: FontWeight.w600),
                           ),
                         ),
                       ),
@@ -193,8 +194,8 @@ class _DashboardOverdueCheckpointState extends State<DashboardOverdueCheckpoint>
                       Expanded(
                         child: ElevatedButton(
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF10B981),
-                            foregroundColor: Colors.white,
+                            backgroundColor: context.ewuColors.success,
+                            foregroundColor: context.ewuColors.textPrimary,
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                             padding: const EdgeInsets.symmetric(vertical: 10),
                           ),

@@ -62,8 +62,8 @@ void main() {
         },
       );
       expect(called, isFalse);
-      // postgrest-dart sends nullslast for DESC too.
-      expect(rows.map((r) => r['code']), ['fall2026', 'summer2026']);
+      // Postgres DESC puts nulls first.
+      expect(rows.map((r) => r['code']), ['summer2026', 'fall2026']);
     });
 
     test('falls back to local rows when the server read fails', () async {
@@ -83,14 +83,17 @@ void main() {
       );
     });
 
-    test('row: local hit, null once synced, server before', () async {
-      await put('course_metadata', 'CSE101', 'reference', {'code': 'CSE101', 'name': 'Intro'});
+    test('row: server before the scope syncs (even with a local hit), local after', () async {
+      await put('course_metadata', 'CSE101', 'reference', {'code': 'CSE101', 'name': 'Local'});
       final lf = LocalFirst(db);
-      expect((await lf.row('course_metadata', where: (r) => r['code'] == 'CSE101', server: () async => null))?['name'],
-          'Intro');
-      expect((await lf.row('course_metadata', where: (r) => r['code'] == 'X', server: () async => {'name': 'S'}))?['name'],
-          'S');
+      expect((await lf.row('course_metadata', where: (r) => r['code'] == 'CSE101', server: () async => {'name': 'Server'}))?['name'],
+          'Server');
+      // Server down before the first sync: the stored row is used.
+      expect((await lf.row('course_metadata', where: (r) => r['code'] == 'CSE101', server: () async => throw Exception('offline')))?['name'],
+          'Local');
       await markSynced('reference');
+      expect((await lf.row('course_metadata', where: (r) => r['code'] == 'CSE101', server: () async => {'name': 'Server'}))?['name'],
+          'Local');
       expect(await lf.row('course_metadata', where: (r) => r['code'] == 'X', server: () async => {'name': 'S'}), isNull);
     });
 

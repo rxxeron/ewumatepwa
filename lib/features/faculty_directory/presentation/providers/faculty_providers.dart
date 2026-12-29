@@ -1,12 +1,17 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
-import '../../../../core/repositories/faculty_repository.dart';
+
 import '../../../../core/models/faculty.dart';
+import '../../../../core/repositories/faculty_repository.dart';
+import '../../../../core/repositories/faculty_reviews_repository.dart';
 
 final facultySearchQueryProvider = StateProvider<String>((ref) => '');
 final facultyDepartmentFilterProvider = StateProvider<String>((ref) => 'All');
 
-/// "All" and then the departments teachers are really listed under, biggest first.
+/// Everyone, from the phone's own copy.
+final allFacultyProvider = FutureProvider<List<Faculty>>((ref) => ref.watch(facultyRepositoryProvider).getAllFaculty());
+
+/// "All" and then the departments people are really listed under, biggest first.
 List<String> facultyDepartments(Iterable<Faculty> everyone) {
   final count = <String, int>{};
   for (final f in everyone) {
@@ -18,27 +23,26 @@ List<String> facultyDepartments(Iterable<Faculty> everyone) {
   return ['All', ...names];
 }
 
-final facultyDepartmentsProvider = FutureProvider<List<String>>(
-  (ref) async => facultyDepartments(await ref.watch(facultyRepositoryProvider).getAllFaculty()),
-);
+/// The teachers that match a search and a department.
+List<Faculty> filterFaculty(Iterable<Faculty> everyone, String query, String department) {
+  final q = query.trim().toLowerCase();
+  return [
+    for (final f in everyone)
+      if ((department == 'All' || f.department.toUpperCase() == department) &&
+          (q.isEmpty ||
+              f.fullName.toLowerCase().contains(q) ||
+              f.shortName.toLowerCase().contains(q) ||
+              (f.email ?? '').toLowerCase().contains(q)))
+        f,
+  ];
+}
 
 final facultyDirectoryProvider = FutureProvider<List<Faculty>>((ref) async {
-  final query = ref.watch(facultySearchQueryProvider).trim();
-  final selectedDept = ref.watch(facultyDepartmentFilterProvider);
-  final repo = ref.watch(facultyRepositoryProvider);
-  
-  final isValidQuery = query.length >= 3 || 
-      (query.length == 2 && ['CE', 'CS'].contains(query.toUpperCase()));
-
-  List<Faculty> list;
-  if (!isValidQuery) {
-    list = await repo.getAllFaculty();
-  } else {
-    list = await repo.searchFaculty(query);
-  }
-
-  if (selectedDept != 'All') {
-    list = list.where((f) => f.department.toUpperCase() == selectedDept.toUpperCase()).toList();
-  }
-  return list;
+  final query = ref.watch(facultySearchQueryProvider);
+  final department = ref.watch(facultyDepartmentFilterProvider);
+  return filterFaculty(await ref.watch(allFacultyProvider.future), query, department);
 });
+
+/// The average of each teacher's approved reviews, by initials.
+final facultyRatingsProvider =
+    FutureProvider<Map<String, ({double average, int count})>>((ref) => ref.watch(facultyReviewsRepositoryProvider).averageRatings());

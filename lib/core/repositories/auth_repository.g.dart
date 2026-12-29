@@ -48,7 +48,7 @@ final class AuthRepositoryProvider
   }
 }
 
-String _$authRepositoryHash() => r'bfc8a97c4dffa12058bbbd1591a23864c04189da';
+String _$authRepositoryHash() => r'a87d3579ada18f1b89ac67adf950b9f8bf95b7e4';
 
 @ProviderFor(authState)
 final authStateProvider = AuthStateProvider._();

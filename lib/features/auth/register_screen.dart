@@ -1,17 +1,21 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import '../../core/theme/ewu_theme_extension.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/widgets/glass_kit.dart';
+import '../../core/widgets/primitives/ewu_form.dart';
+import '../../core/widgets/primitives/ewu_pill_button.dart';
+import '../../core/theme/ewu_tokens.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/repositories/auth_repository.dart';
+import '../../core/repositories/academic_data_repository.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/error_utils.dart';
 import 'auth_providers.dart';
+import '../onboarding/onboarding_routes.dart';
 
 class RegisterScreen extends ConsumerStatefulWidget {
   const RegisterScreen({super.key});
@@ -38,6 +42,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     }
 
     setState(() => _loading = true);
+    final academicData = ref.read(academicDataRepositoryProvider);
     try {
       final res = await Supabase.instance.client.auth.signUp(
         email: _emailController.text.trim(),
@@ -67,17 +72,15 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
         }
       } else {
         // Verification was bypassed (e.g. email verified by provider like Google)
-        final String uid = res.user!.id;
-        await Supabase.instance.client.from('profiles').upsert({
-          'id': uid,
+        await academicData.saveProfileFields({
           'full_name': _fullNameController.text.trim(),
           'nickname': _nicknameController.text.trim(),
           'student_id': _studentIdController.text.trim(),
           'onboarding_status': 'registered',
-        });
+        }, label: 'Registration');
 
         if (mounted) {
-          context.go('/onboarding/program');
+          context.go(OnboardingRoutes.step(OnboardingStepId.program));
         }
       }
     } catch (e) {
@@ -98,7 +101,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     setState(() => _loading = true);
     try {
       await ref.read(authRepositoryProvider).signInWithGoogle();
-      if (kIsWeb || !mounted) return; // Web: the browser is navigating to Google OAuth
+      if (kIsWeb || !mounted) return; // Web: the browser is on its way to Google.
       ref.invalidate(profileProvider);
       if (mounted) {
         context.go('/');
@@ -122,6 +125,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     String email,
     String uid,
   ) async {
+    final academicData = ref.read(academicDataRepositoryProvider);
     final otpController = TextEditingController();
     final otpFormKey = GlobalKey<FormState>();
     bool isVerifying = false;
@@ -137,7 +141,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
               backgroundColor: AppColors.surfaceNavyBlue,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(20),
-                side: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
+                side: BorderSide(color: context.ewuColors.textPrimary.withValues(alpha: 0.1)),
               ),
               title: Row(
                 children: [
@@ -147,7 +151,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                       color: AppColors.primaryCyan.withValues(alpha: 0.15),
                       shape: BoxShape.circle,
                     ),
-                    child: const Icon(
+                    child: Icon(
                       Icons.mark_email_unread_rounded,
                       color: AppColors.primaryCyan,
                       size: 24,
@@ -158,7 +162,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                     child: Text(
                       "Enter 6-Digit Code",
                       style: GoogleFonts.sora(
-                        color: Colors.white,
+                        color: context.ewuColors.textPrimary,
                         fontWeight: FontWeight.bold,
                         fontSize: 18,
                       ),
@@ -174,58 +178,16 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                   children: [
                     Text(
                       "We sent a 6-digit verification code to:\n$email",
-                      style: GoogleFonts.sora(
+                      style: GoogleFonts.inter(
                         color: AppColors.secondaryText,
                         fontSize: 13,
                         height: 1.5,
                       ),
                     ),
                     const SizedBox(height: 20),
-                    TextFormField(
+                    EwuCodeField(
                       controller: otpController,
-                      keyboardType: TextInputType.number,
-                      textAlign: TextAlign.center,
-                      maxLength: 6,
-                      inputFormatters: [
-                        FilteringTextInputFormatter.digitsOnly,
-                        LengthLimitingTextInputFormatter(6),
-                      ],
-                      style: GoogleFonts.sora(
-                        color: Colors.white,
-                        letterSpacing: 8,
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
-                      ),
-                      decoration: InputDecoration(
-                        counterText: "",
-                        hintText: "••••••",
-                        hintStyle: GoogleFonts.sora(
-                          color: Colors.white.withValues(alpha: 0.2),
-                          letterSpacing: 8,
-                        ),
-                        filled: true,
-                        fillColor: AppColors.primaryNavy.withValues(alpha: 0.5),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: BorderSide(
-                            color: Colors.white.withValues(alpha: 0.1),
-                          ),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: const BorderSide(
-                            color: AppColors.primaryCyan,
-                            width: 1.5,
-                          ),
-                        ),
-                      ),
-                      validator: (val) {
-                        if (val == null || val.trim().length != 6) {
-                          return "Please enter the 6-digit code";
-                        }
-                        return null;
-                      },
+                      validator: (v) => (v ?? '').length < EwuCodeField.length ? 'Enter all 6 digits' : null,
                     ),
                     const SizedBox(height: 12),
                     Row(
@@ -266,7 +228,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                 },
                           child: Text(
                             isResending ? "Sending..." : "Resend Code",
-                            style: GoogleFonts.sora(
+                            style: GoogleFonts.inter(
                               color: AppColors.primaryCyan,
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
@@ -277,7 +239,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                           onPressed: () => Navigator.pop(dialogContext),
                           child: Text(
                             "Change Email",
-                            style: GoogleFonts.sora(
+                            style: GoogleFonts.inter(
                               color: AppColors.secondaryText,
                               fontSize: 12,
                             ),
@@ -306,14 +268,12 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                               );
 
                               if (response.user != null) {
-                                final verifiedUid = response.user!.id;
-                                await Supabase.instance.client.from('profiles').upsert({
-                                  'id': verifiedUid,
+                                await academicData.saveProfileFields({
                                   'full_name': _fullNameController.text.trim(),
                                   'nickname': _nicknameController.text.trim(),
                                   'student_id': _studentIdController.text.trim(),
                                   'onboarding_status': 'registered',
-                                });
+                                }, label: 'Registration');
 
                                 if (dialogContext.mounted) {
                                   Navigator.pop(dialogContext);
@@ -326,7 +286,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                     ),
                                     backgroundColor: AppColors.success,
                                   ));
-                                  parentContext.go('/onboarding/program');
+                                  parentContext.go(OnboardingRoutes.step(OnboardingStepId.program));
                                 }
                               }
                             } catch (e) {
@@ -352,7 +312,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                       elevation: 0,
                     ),
                     child: isVerifying
-                        ? const SizedBox(
+                        ? SizedBox(
                             width: 20,
                             height: 20,
                             child: CircularProgressIndicator(
@@ -388,336 +348,91 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     super.dispose();
   }
 
-  Widget _buildSectionHeader(String title) {
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Padding(
-        padding: const EdgeInsets.only(bottom: 10.0, top: 4.0),
-        child: Text(
-          title.toUpperCase(),
-          style: GoogleFonts.sora(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            color: AppColors.primaryCyan,
-            letterSpacing: 1.2,
-          ),
-        ),
-      ),
-    );
-  }
-
-  InputDecoration _inputDecoration({
-    required String label,
-    required IconData icon,
-    String? hint,
-    Widget? suffix,
-  }) {
-    return InputDecoration(
-      labelText: label,
-      hintText: hint,
-      hintStyle: GoogleFonts.sora(color: Colors.white24, fontSize: 13),
-      labelStyle: GoogleFonts.sora(color: AppColors.secondaryText, fontSize: 13),
-      prefixIcon: Icon(icon, size: 19, color: AppColors.primaryCyan),
-      suffixIcon: suffix,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      isDense: true,
-      filled: true,
-      fillColor: AppColors.primaryNavy.withValues(alpha: 0.5),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: AppColors.primaryCyan, width: 1.5),
-      ),
-      errorBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: AppColors.error),
-      ),
-      focusedErrorBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: AppColors.error, width: 1.5),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    return FullGradientScaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            physics: const BouncingScrollPhysics(),
-            padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 16.0),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // Header
-                Text(
-                  "Create Account",
-                  style: GoogleFonts.sora(
-                    fontSize: 26,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white,
-                    letterSpacing: -0.5,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  "Join the EWU student community today",
-                  style: GoogleFonts.sora(
-                    fontSize: 13,
-                    color: AppColors.secondaryText,
-                  ),
-                ),
-                const SizedBox(height: 20),
-
-                // Glass Form Container
-                GlassContainer(
-                  borderRadius: 24,
-                  padding: const EdgeInsets.all(22.0),
-                  borderColor: Colors.white.withValues(alpha: 0.08),
-                  child: Form(
-                    key: _formKey,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        // Section 1: Personal Info
-                        _buildSectionHeader("Personal Info"),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: TextFormField(
-                                controller: _fullNameController,
-                                textCapitalization: TextCapitalization.words,
-                                style: GoogleFonts.sora(color: Colors.white, fontSize: 13),
-                                decoration: _inputDecoration(
-                                  label: "Full Name",
-                                  icon: Icons.person_outline_rounded,
-                                ),
-                                validator: (v) => v!.trim().isEmpty ? "Required" : null,
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: TextFormField(
-                                controller: _nicknameController,
-                                textCapitalization: TextCapitalization.words,
-                                style: GoogleFonts.sora(color: Colors.white, fontSize: 13),
-                                decoration: _inputDecoration(
-                                  label: "Nickname",
-                                  icon: Icons.face_rounded,
-                                ),
-                                validator: (v) => v!.trim().isEmpty ? "Required" : null,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-
-                        TextFormField(
-                          controller: _studentIdController,
-                          keyboardType: TextInputType.number,
-                          style: GoogleFonts.sora(color: Colors.white, fontSize: 13),
-                          inputFormatters: [StudentIdFormatter()],
-                          decoration: _inputDecoration(
-                            label: "Student ID",
-                            hint: "2025-2-50-009",
-                            icon: Icons.badge_outlined,
-                          ),
-                          validator: (v) {
-                            if (v == null || v.isEmpty) return "Student ID required";
-                            if (v.length < 13) return "Incomplete Student ID";
-                            return null;
-                          },
-                        ),
-                        const SizedBox(height: 18),
-
-                        // Section 2: Account Details
-                        _buildSectionHeader("Account Details"),
-                        TextFormField(
-                          controller: _emailController,
-                          keyboardType: TextInputType.emailAddress,
-                          autofillHints: const [AutofillHints.email],
-                          style: GoogleFonts.sora(color: Colors.white, fontSize: 13),
-                          decoration: _inputDecoration(
-                            label: "Student Email",
-                            hint: "id@std.ewubd.edu",
-                            icon: Icons.mail_outline_rounded,
-                          ),
-                          validator: (value) {
-                            if (value == null || value.isEmpty) return "Email required";
-                            if (!value.trim().endsWith('@std.ewubd.edu')) {
-                              return "Only @std.ewubd.edu allowed";
-                            }
-                            return null;
-                          },
-                        ),
-                        const SizedBox(height: 12),
-
-                        TextFormField(
-                          controller: _passwordController,
-                          obscureText: !_passwordVisible,
-                          autofillHints: const [AutofillHints.newPassword],
-                          style: GoogleFonts.sora(color: Colors.white, fontSize: 13),
-                          decoration: _inputDecoration(
-                            label: "Password",
-                            icon: Icons.lock_outline_rounded,
-                            suffix: IconButton(
-                              icon: Icon(
-                                _passwordVisible
-                                    ? Icons.visibility_rounded
-                                    : Icons.visibility_off_rounded,
-                                size: 18,
-                                color: AppColors.secondaryText,
-                              ),
-                              onPressed: () => setState(() => _passwordVisible = !_passwordVisible),
-                            ),
-                          ),
-                          validator: (value) => (value == null || value.length < 6)
-                              ? "Min 6 characters required"
-                              : null,
-                        ),
-                        const SizedBox(height: 12),
-
-                        TextFormField(
-                          controller: _confirmController,
-                          obscureText: !_passwordVisible,
-                          style: GoogleFonts.sora(color: Colors.white, fontSize: 13),
-                          decoration: _inputDecoration(
-                            label: "Confirm Password",
-                            icon: Icons.lock_outline_rounded,
-                          ),
-                          validator: (value) =>
-                              value != _passwordController.text ? "Passwords do not match" : null,
-                        ),
-                        const SizedBox(height: 22),
-
-                        // Submit Button
-                        Container(
-                          height: 48,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(13),
-                            gradient: const LinearGradient(
-                              colors: [AppColors.primaryCyan, Color(0xFF0891B2)],
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: AppColors.primaryCyan.withValues(alpha: 0.35),
-                                blurRadius: 14,
-                                offset: const Offset(0, 3),
-                              ),
-                            ],
-                          ),
-                          child: Material(
-                            color: Colors.transparent,
-                            child: InkWell(
-                              onTap: _loading ? null : _register,
-                              borderRadius: BorderRadius.circular(13),
-                              child: Center(
-                                child: _loading
-                                    ? const SizedBox(
-                                        height: 20,
-                                        width: 20,
-                                        child: CircularProgressIndicator(
-                                          color: AppColors.primaryNavy,
-                                          strokeWidth: 2.5,
-                                        ),
-                                      )
-                                    : Text(
-                                        "Create Account",
-                                        style: GoogleFonts.sora(
-                                          fontSize: 15,
-                                          fontWeight: FontWeight.w700,
-                                          color: AppColors.primaryNavy,
-                                        ),
-                                      ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-
-                        // Google Sign Up
-                        GlassContainer(
-                          onTap: _loading ? null : _googleLogin,
-                          color: AppColors.surfaceNavyBlue.withValues(alpha: 0.3),
-                          borderRadius: 13,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          borderColor: Colors.white.withValues(alpha: 0.08),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Container(
-                                width: 20,
-                                height: 20,
-                                decoration: const BoxDecoration(
-                                  color: Colors.white,
-                                  shape: BoxShape.circle,
-                                ),
-                                child: const Center(
-                                  child: Text(
-                                    "G",
-                                    style: TextStyle(
-                                      color: Color(0xFF4285F4),
-                                      fontWeight: FontWeight.w900,
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Text(
-                                "Sign up with Google",
-                                style: GoogleFonts.sora(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 20),
-
-                // Footer
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      "Already have an account?",
-                      style: GoogleFonts.sora(
-                        color: AppColors.secondaryText,
-                        fontSize: 13,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    GestureDetector(
-                      onTap: () => context.go('/login'),
-                      child: Text(
-                        "Login",
-                        style: GoogleFonts.sora(
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.primaryCyan,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-              ],
-            ),
+    String? required(String? v) => (v ?? '').trim().isEmpty ? 'Required' : null;
+    final eye = EwuPasswordEye(
+      visible: _passwordVisible,
+      onTap: () => setState(() => _passwordVisible = !_passwordVisible),
+    );
+    return Form(
+      key: _formKey,
+      child: EwuFormPage(
+        title: 'Create account',
+        onBack: () => context.canPop() ? context.pop() : context.go('/login'),
+        bottom: [
+          EwuPillButton(label: 'Create account', height: 52, isLoading: _loading, onPressed: _loading ? null : _register),
+          const SizedBox(height: EwuSpace.sm),
+          EwuPillButton(
+            label: 'Continue with Google',
+            icon: Icons.login_rounded,
+            height: 52,
+            variant: EwuButtonVariant.secondary,
+            onPressed: _loading ? null : _googleLogin,
           ),
-        ),
+          EwuLinkLine(text: 'Already registered?', link: 'Sign in', onTap: () => context.go('/login')),
+        ],
+        children: [
+          EwuField(
+            label: 'Full name',
+            controller: _fullNameController,
+            icon: Icons.person_outline_rounded,
+            hint: 'As on your ID card',
+            capitalization: TextCapitalization.words,
+            action: TextInputAction.next,
+            validator: required,
+          ),
+          EwuField(
+            label: 'What should we call you?',
+            controller: _nicknameController,
+            icon: Icons.badge_outlined,
+            hint: 'Your nickname',
+            capitalization: TextCapitalization.words,
+            action: TextInputAction.next,
+            validator: required,
+          ),
+          EwuField(
+            label: 'Student ID',
+            controller: _studentIdController,
+            icon: Icons.tag_rounded,
+            hint: '2025-1-50-000',
+            keyboardType: TextInputType.number,
+            formatters: [StudentIdFormatter()],
+            action: TextInputAction.next,
+            validator: studentIdError,
+          ),
+          EwuField(
+            label: 'Email',
+            controller: _emailController,
+            icon: Icons.mail_outline_rounded,
+            hint: 'you@std.ewubd.edu',
+            keyboardType: TextInputType.emailAddress,
+            autofillHints: const [AutofillHints.email],
+            action: TextInputAction.next,
+            validator: (v) => (v ?? '').trim().endsWith('@std.ewubd.edu') ? null : 'Use your @std.ewubd.edu email',
+          ),
+          EwuField(
+            label: 'Password',
+            controller: _passwordController,
+            icon: Icons.lock_outline_rounded,
+            hint: 'At least 6 characters',
+            obscure: !_passwordVisible,
+            autofillHints: const [AutofillHints.newPassword],
+            action: TextInputAction.next,
+            suffix: eye,
+            validator: (v) => (v ?? '').length < 6 ? 'Use at least 6 characters' : null,
+          ),
+          EwuField(
+            label: 'Confirm password',
+            controller: _confirmController,
+            icon: Icons.lock_outline_rounded,
+            hint: 'Type it again',
+            obscure: !_passwordVisible,
+            action: TextInputAction.done,
+            suffix: eye,
+            validator: (v) => v != _passwordController.text ? 'The passwords are different' : null,
+          ),
+        ],
       ),
     );
   }

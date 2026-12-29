@@ -7,12 +7,8 @@ class ScreenProtectionService {
   static const MethodChannel _channel =
       MethodChannel('com.rxxeron.ewumate/screen_protection');
 
-  static bool _isSecure = false;
-  static bool get isSecure => _isSecure;
-
   /// Enables screenshot and screen recording blocking
   static Future<void> enableProtection() async {
-    _isSecure = true;
     if (kIsWeb) return;
     try {
       await _channel.invokeMethod('enableSecure');
@@ -24,7 +20,6 @@ class ScreenProtectionService {
 
   /// Disables screenshot and screen recording blocking (allows screenshots)
   static Future<void> disableProtection() async {
-    _isSecure = false;
     if (kIsWeb) return;
     try {
       await _channel.invokeMethod('disableSecure');

@@ -51,9 +51,6 @@ class NotificationRepository {
   Stream<List<model.Notification>> streamNotifications(String userId) =>
       _db.watchRows('notifications').map((rows) => _visible(rows, userId));
 
-  Future<List<model.Notification>> getLocalNotificationsAsync(String userId) async =>
-      _visible(await _db.getRows('notifications'), userId);
-
   /// A push arrived in the foreground: its row is on the server; pull it rather
   /// than storing a copy under the FCM message id (which would duplicate it).
   Future<void> saveLocalNotification(model.Notification notification) async {

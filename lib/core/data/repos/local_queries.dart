@@ -3,33 +3,11 @@ import '../sync/scope_catalog.dart';
 
 /// Read helpers over the local database, shaped like the rows the server used
 /// to return, so existing feature logic can switch data source without changes.
+final _calendarTable = RegExp(r'^calendar_([a-z]+\d{4})(_\w+)?$');
+
 class LocalQueries {
   final AppDatabase db;
   LocalQueries(this.db);
-
-  /// Rows of a synced [table] from the local database, optionally only those
-  /// matching [where]. Before [scope] has completed its first pull on this
-  /// device (new install), [server] is read instead; after that an empty local
-  /// result is the real answer and no network request is made.
-  Future<List<Map<String, dynamic>>> rowsOrServer(
-    String table, {
-    required String scope,
-    required Future<List<dynamic>> Function() server,
-    bool Function(Map<String, dynamic> row)? where,
-    String? semester,
-  }) async {
-    Future<List<Map<String, dynamic>>> local() async {
-      final rows = await db.getRows(table, semester: semester);
-      return where == null ? rows : rows.where(where).toList();
-    }
-
-    final first = await local();
-    if (first.isNotEmpty) return first;
-    // The first pull may have stored rows between the read above and this check.
-    if (await db.isScopeSynced(scope)) return local();
-    final data = await server();
-    return data.map((e) => Map<String, dynamic>.from(e as Map)).toList();
-  }
 
   /// `user_semester_states.weekly_grid_cache` for a semester (any spelling of its code).
   Future<Map<String, dynamic>> weeklyGrid(String userId, String semesterCode) async {
@@ -59,10 +37,25 @@ class LocalQueries {
   }
 
   /// Rows of `calendar_<sem>` or `calendar_<sem>_phrm_llb` on a date / in a range.
+  ///
+  /// Days before the semester's first event come from the previous semester's
+  /// calendar: it holds the break between the two, and is all there is until the
+  /// new calendar has been published.
   Future<List<Map<String, dynamic>>> calendarEvents(String table, {String? date, String? from, String? to}) async {
-    final rows = await db.getRows(table);
+    String dateOf(Map<String, dynamic> r) => '${r['event_date'] ?? r['date'] ?? ''}';
+    final rows = List<Map<String, dynamic>>.of(await db.getRows(table));
+    final m = _calendarTable.firstMatch(table);
+    final before = m == null
+        ? null
+        : previousSemester(m.group(1), biSemester: const {'_phrm_llb', '_mphrm_llm'}.contains(m.group(2)));
+    if (before != null) {
+      final starts = rows.isEmpty ? null : rows.map(dateOf).reduce((a, b) => a.compareTo(b) < 0 ? a : b);
+      for (final r in await db.getRows('calendar_$before${m!.group(2) ?? ''}')) {
+        if (starts == null || dateOf(r).compareTo(starts) < 0) rows.add(r);
+      }
+    }
     return rows.where((r) {
-      final d = '${r['event_date'] ?? r['date'] ?? ''}';
+      final d = dateOf(r);
       if (date != null) return d == date;
       if (from != null && d.compareTo(from) < 0) return false;
       if (to != null && d.compareTo(to) > 0) return false;

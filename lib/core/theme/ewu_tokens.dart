@@ -15,8 +15,9 @@ abstract final class EwuSpace {
 /// Standardized corner radii across the app.
 abstract final class EwuRadius {
   static const double chip = 8.0;
-  static const double card = 16.0;
-  static const double sheet = 24.0;
+  static const double control = 14.0;
+  static const double card = 20.0;
+  static const double sheet = 28.0;
   static const double pill = 999.0;
 }
 

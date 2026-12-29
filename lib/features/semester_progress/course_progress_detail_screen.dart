@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
+import '../../core/widgets/app_feedback.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
 import '../../core/repositories/profile_repository.dart';
 import '../../core/theme/ewu_theme_extension.dart';
 import '../../core/utils/error_utils.dart';
+import '../../core/theme/ewu_tokens.dart';
+import '../../core/widgets/ewumate_app_bar.dart';
 import '../../core/widgets/glass_kit.dart';
+import '../../core/widgets/primitives/ewu_group.dart';
+import '../../core/widgets/primitives/ewu_pill_button.dart';
 import 'controllers/course_marks_controller.dart';
 import 'services/attendance_calendar_service.dart';
 import 'widgets/attendance_sessions_tab.dart';
@@ -60,8 +64,46 @@ class _CourseProgressDetailScreenState
     final typesRaw = attendance['types'] ?? {};
     _markedDates = Map<String, String>.from(datesRaw);
     _dateTypes = Map<String, String>.from(typesRaw);
+    _saved = _typed;
 
     _loadAttendanceCalendar();
+  }
+
+  /// What was on the page when it was opened or last saved.
+  late String _saved;
+  bool _marksChanged = false;
+  String get _typed => _marksController.typed;
+  bool get _unsaved => _marksChanged || _typed != _saved;
+
+  Future<void> _askBeforeLeaving() async {
+    final c = context.ewuColors;
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      builder: (sheet) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(EwuSpace.lg, EwuSpace.xl, EwuSpace.lg, EwuSpace.lg),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Save your changes?', style: EwuText.title(c.textPrimary)),
+              const SizedBox(height: EwuSpace.lg),
+              EwuPillButton(label: 'Save', height: 52, onPressed: () => Navigator.pop(sheet, 'save')),
+              const SizedBox(height: EwuSpace.sm),
+              EwuPillButton(
+                label: 'Leave without saving',
+                height: 52,
+                variant: EwuButtonVariant.secondary,
+                onPressed: () => Navigator.pop(sheet, 'leave'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+    if (choice == 'save' && !await _saveData()) return;
+    if (mounted) Navigator.of(context).pop();
   }
 
   void _handleTabChange() {
@@ -122,7 +164,8 @@ class _CourseProgressDetailScreenState
     }
   }
 
-  Future<void> _saveData() async {
+  /// True when everything was saved.
+  Future<bool> _saveData() async {
     setState(() => _isSaving = true);
     try {
       await _marksController.saveMarks(
@@ -131,22 +174,16 @@ class _CourseProgressDetailScreenState
         dateTypes: _dateTypes,
       );
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Saved successfully!', style: TextStyle(color: Colors.white)),
-            backgroundColor: Colors.green,
-          ),
-        );
+        _saved = _typed;
+        _marksChanged = false;
+        showAppSnackBar(context, 'Saved', kind: AppSnackKind.success);
       }
+      return true;
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(AuthErrorUtils.getFriendlyMessage(e), style: const TextStyle(color: Colors.white)),
-            backgroundColor: Colors.redAccent,
-          ),
-        );
+        showAppSnackBar(context, AuthErrorUtils.getFriendlyMessage(e), kind: AppSnackKind.error);
       }
+      return false;
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }
@@ -162,50 +199,30 @@ class _CourseProgressDetailScreenState
 
     if (picked != null) {
       if (!mounted) return;
-      String selectedType = 'Theory';
-      final confirmed = await showDialog<bool>(
+      final type = await showModalBottomSheet<String>(
         context: context,
-        builder: (ctx) => StatefulBuilder(
-          builder: (context, setDlgState) => AlertDialog(
-            backgroundColor: const Color(0xFF1E293B),
-            title: const Text('Add Makeup Class', style: TextStyle(color: Colors.white, fontSize: 16)),
-            content: Column(
+        builder: (sheet) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(EwuSpace.xs, EwuSpace.xl, EwuSpace.xs, EwuSpace.sm),
+            child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Choose session type:', style: TextStyle(color: Colors.white70, fontSize: 13)),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    ChoiceChip(
-                      label: const Text('Theory'),
-                      selected: selectedType == 'Theory',
-                      onSelected: (val) {
-                        if (val) setDlgState(() => selectedType = 'Theory');
-                      },
-                    ),
-                    const SizedBox(width: 8),
-                    ChoiceChip(
-                      label: const Text('Lab'),
-                      selected: selectedType == 'Lab',
-                      onSelected: (val) {
-                        if (val) setDlgState(() => selectedType = 'Lab');
-                      },
-                    ),
-                  ],
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, EwuSpace.xs),
+                  child: Text('What was the makeup class?', style: EwuText.title(context.ewuColors.textPrimary)),
                 ),
+                for (final t in const ['Theory', 'Lab'])
+                  EwuRow(title: t, onTap: () => Navigator.pop(sheet, t), trailing: EwuRow.chevron(context)),
               ],
             ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-              ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Add')),
-            ],
           ),
         ),
       );
 
-      if (confirmed == true && mounted) {
+      if (type != null && mounted) {
         setState(() {
-          _generatedClassSessions.insert(0, AttendanceSession(picked, selectedType));
+          _generatedClassSessions.insert(0, AttendanceSession(picked, type));
         });
       }
     }
@@ -213,92 +230,87 @@ class _CourseProgressDetailScreenState
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.ewuColors;
-    final courseCode = widget.courseData['course_code'] ?? 'Course';
+    final c = context.ewuColors;
+    final code = '${widget.courseData['course_code'] ?? 'Course'}';
+    final name = '${widget.courseData['course_name'] ?? ''}'.trim();
+    final section = '${widget.courseData['section'] ?? ''}'.trim();
+    final hasName = name.isNotEmpty && name.toLowerCase() != 'course' && name.toUpperCase() != code.toUpperCase();
 
-    return FullGradientScaffold(
-      appBar: AppBar(
-        title: Text(
-          courseCode,
-          style: GoogleFonts.sora(
-            color: colors.primaryText,
-            fontWeight: FontWeight.w800,
-            fontSize: 18,
+    return EwuBack(
+      onBack: _unsaved ? _askBeforeLeaving : null,
+      child: FullGradientScaffold(
+        appBar: EWUmateAppBar(title: code, showBack: true),
+        body: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (hasName || section.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(EwuSpace.lg, 0, EwuSpace.lg, EwuSpace.xs),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (hasName)
+                        Text(name,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: EwuText.display(c.textPrimary).copyWith(fontSize: 24)),
+                      if (section.isNotEmpty) Text('Section $section', style: EwuText.body(c.textSecondary)),
+                    ],
+                  ),
+                ),
+              TabBar(
+                controller: _tabController,
+                indicatorSize: TabBarIndicatorSize.tab,
+                tabs: const [Tab(text: 'Marks'), Tab(text: 'Attendance'), Tab(text: 'Setup')],
+              ),
+              Expanded(
+                child: TabBarView(
+                  controller: _tabController,
+                  children: [
+                    CourseMarksInputTab(
+                      marksController: _marksController,
+                      onMarksChanged: () => setState(() {}),
+                      onOpenSetup: () => _tabController.animateTo(2),
+                    ),
+                    AttendanceSessionsTab(
+                      isLoading: _isLoadingAttendance,
+                      errorMessage: _attendanceError,
+                      sessions: _generatedClassSessions,
+                      markedDates: _markedDates,
+                      onRetry: _loadAttendanceCalendar,
+                      onAddMakeup: _addCustomClassDate,
+                      onStatusChanged: (sessionKey, newStatus) => setState(() {
+                        _marksChanged = true;
+                        final day = sessionKey.split('_').first;
+                        if (newStatus == null) {
+                          _markedDates.remove(sessionKey);
+                          _markedDates.remove(day);
+                        } else {
+                          _markedDates[sessionKey] = newStatus;
+                          _markedDates[day] = newStatus;
+                        }
+                      }),
+                    ),
+                    CourseOutlineSetupTab(
+                      marksController: _marksController,
+                      onStrategyChanged: (val) => setState(() => _marksController.quizStrategy = val),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(EwuSpace.lg, EwuSpace.xs, EwuSpace.lg, EwuSpace.md),
+                child: EwuPillButton(
+                  label: _tabController.index == 0 ? 'Save marks' : 'Save',
+                  height: 52,
+                  isLoading: _isSaving,
+                  onPressed: _isSaving || !_unsaved ? null : _saveData,
+                ),
+              ),
+            ],
           ),
         ),
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        centerTitle: true,
-        iconTheme: IconThemeData(color: colors.primaryText),
-        actions: [
-          IconButton(
-            icon: _isSaving
-                ? SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(color: colors.primaryCyan, strokeWidth: 2),
-                  )
-                : Icon(Icons.check_circle_rounded, color: colors.primaryCyan, size: 28),
-            onPressed: _isSaving ? null : _saveData,
-          ),
-          const SizedBox(width: 12),
-        ],
-        bottom: TabBar(
-          controller: _tabController,
-          indicatorColor: colors.primaryCyan,
-          indicatorWeight: 3,
-          labelColor: colors.primaryCyan,
-          unselectedLabelColor: colors.secondaryText,
-          labelStyle: GoogleFonts.sora(
-            fontWeight: FontWeight.w700,
-            fontSize: 13,
-          ),
-          tabs: const [
-            Tab(text: 'Marks'),
-            Tab(text: 'Attendance'),
-            Tab(text: 'Setup'),
-          ],
-        ),
-      ),
-      body: TabBarView(
-        controller: _tabController,
-        children: [
-          // Tab 1: Marks input & simulator
-          CourseMarksInputTab(
-            marksController: _marksController,
-            onMarksChanged: () => setState(() {}),
-          ),
-
-          // Tab 2: Attendance Sessions
-          AttendanceSessionsTab(
-            isLoading: _isLoadingAttendance,
-            errorMessage: _attendanceError,
-            sessions: _generatedClassSessions,
-            markedDates: _markedDates,
-            onRetry: _loadAttendanceCalendar,
-            onAddMakeup: _addCustomClassDate,
-            onStatusChanged: (sessionKey, newStatus) {
-              setState(() {
-                final parts = sessionKey.split('_');
-                if (newStatus == null) {
-                  _markedDates.remove(sessionKey);
-                  if (parts.isNotEmpty) _markedDates.remove(parts[0]);
-                } else {
-                  _markedDates[sessionKey] = newStatus;
-                  if (parts.isNotEmpty) _markedDates[parts[0]] = newStatus;
-                }
-              });
-            },
-          ),
-
-          // Tab 3: Outline & Quiz Setup
-          CourseOutlineSetupTab(
-            marksController: _marksController,
-            onStrategyChanged: (val) {
-              setState(() => _marksController.quizStrategy = val);
-            },
-          ),
-        ],
       ),
     );
   }

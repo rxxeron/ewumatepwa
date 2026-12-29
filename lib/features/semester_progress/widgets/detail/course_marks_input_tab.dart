@@ -1,262 +1,191 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
-import '../../../../core/theme/ewu_theme_extension.dart';
-import '../../../../core/widgets/premium_banner_ad.dart';
-import '../../controllers/course_marks_controller.dart';
-import 'course_progress_summary_card.dart';
+import 'package:flutter/services.dart';
 
+import '../../../../core/theme/ewu_theme_extension.dart';
+import '../../../../core/theme/ewu_tokens.dart';
+import '../../../../core/utils/marks_needed.dart';
+import '../../../../core/widgets/primitives/ewu_empty_state.dart';
+import '../../../../core/widgets/primitives/ewu_group.dart';
+import '../../../../core/widgets/primitives/ewu_stats.dart';
+import '../../controllers/course_marks_controller.dart';
+
+/// The marks of one course: what is in so far, and what is still needed.
 class CourseMarksInputTab extends StatelessWidget {
   final CourseMarksController marksController;
   final VoidCallback onMarksChanged;
+  final VoidCallback onOpenSetup;
 
   const CourseMarksInputTab({
     super.key,
     required this.marksController,
     required this.onMarksChanged,
+    required this.onOpenSetup,
   });
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.ewuColors;
-    final currentObtained = marksController.getTotalObtained();
-    final totalMarks = marksController.getTotalOutline();
-    final grade = marksController.getExpectedGrade(currentObtained);
-
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
-      children: [
-        const PremiumBannerAd(
-          screenName: 'semester_progress',
-          margin: EdgeInsets.only(bottom: 16),
-        ),
-        CourseProgressSummaryCard(
-          obtained: currentObtained,
-          total: totalMarks,
-          grade: grade,
-        ),
-        const SizedBox(height: 20),
-
-        Text(
-          'Assessment Marks',
-          style: GoogleFonts.sora(
-            fontSize: 15,
-            fontWeight: FontWeight.w700,
-            color: colors.primaryText,
+    final m = marksController;
+    if (m.getTotalOutline() <= 0) {
+      return ListView(
+        children: [
+          const SizedBox(height: 40),
+          EwuEmptyState(
+            icon: Icons.tune_rounded,
+            title: 'Set up this course first',
+            subtitle: 'Say how the 100 marks are split, for example 25 for the mid exam.',
+            actionLabel: 'Open Setup',
+            onAction: onOpenSetup,
           ),
+        ],
+      );
+    }
+
+    final needed = m.marksNeeded;
+    final failedFinal = m.finalTooLow;
+    final parts = m.parts.where((p) => p.max > 0 && !p.isQuiz).toList();
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(EwuSpace.lg, EwuSpace.sm, EwuSpace.lg, EwuSpace.xl),
+      children: [
+        EwuProgressCard(
+          value: MarksNeeded.number(needed.obtained),
+          of: 'of ${MarksNeeded.number(needed.evaluated)} marks so far',
+          progress: needed.evaluated > 0 ? needed.obtained / needed.evaluated : 0,
+          sentence: failedFinal ? 'The final exam is below 30%, which makes the course an F.' : needed.sentence,
+          alert: failedFinal || (needed.evaluated > 0 && needed.obtained / needed.evaluated < 0.6),
         ),
-        const SizedBox(height: 12),
-
-        _buildMarkInputRow(context, 'Mid Term', marksController.obtMidCtrl, marksController.distMidCtrl),
-        _buildMarkInputRow(context, 'Final Exam', marksController.obtFinalCtrl, marksController.distFinalCtrl),
-        _buildMarkInputRow(context, 'Presentation', marksController.obtPresentationCtrl, marksController.distPresentationCtrl),
-        _buildMarkInputRow(context, 'Lab', marksController.obtLabCtrl, marksController.distLabCtrl),
-        _buildMarkInputRow(context, 'Attendance', marksController.obtAttendanceCtrl, marksController.distAttendanceCtrl),
-        _buildMarkInputRow(context, 'Assignment', marksController.obtAssignmentCtrl, marksController.distAssignmentCtrl),
-        _buildMarkInputRow(context, 'Project', marksController.obtProjectCtrl, marksController.distProjectCtrl),
-        _buildMarkInputRow(context, 'Viva', marksController.obtVivaCtrl, marksController.distVivaCtrl),
-        _buildMarkInputRow(context, 'Term Paper', marksController.obtTermPaperCtrl, marksController.distTermPaperCtrl),
-        _buildMarkInputRow(context, 'Class Performance', marksController.obtClassPerfCtrl, marksController.distClassPerfCtrl),
-        _buildMarkInputRow(context, 'Optional 1', marksController.obtOpt1Ctrl, marksController.distOpt1Ctrl),
-        _buildMarkInputRow(context, 'Optional 2', marksController.obtOpt2Ctrl, marksController.distOpt2Ctrl),
-        _buildMarkInputRow(context, 'Optional 3', marksController.obtOpt3Ctrl, marksController.distOpt3Ctrl),
-
-        const Divider(color: Colors.white10, height: 40),
-        _buildQuizSection(context, 'Quizzes', marksController.obtQuizzesCtrls, marksController.distQuizCtrl),
-        const SizedBox(height: 16),
-        _buildQuizSection(context, 'Short Quizzes', marksController.obtShortQuizzesCtrls, marksController.distShortQuizCtrl),
+        for (final p in m.parts)
+          if (p.isQuiz && p.max > 0) ..._quizzes(context, p),
+        if (parts.isNotEmpty) ...[
+          const EwuHeading('Exams and other parts'),
+          EwuGroup(
+            children: [
+              for (final p in parts)
+                MarkRow(
+                  label: p.label,
+                  controller: p.obtained,
+                  of: 'of ${MarksNeeded.number(p.max)}',
+                  hint: 'Add',
+                  tooMuch: p.tooMuch,
+                ),
+            ],
+          ),
+        ],
       ],
     );
   }
 
-  Widget _buildMarkInputRow(
-    BuildContext context,
-    String label,
-    TextEditingController ctrl,
-    TextEditingController distCtrl,
-  ) {
-    double dist = double.tryParse(distCtrl.text) ?? 0;
-    if (dist <= 0) return const SizedBox.shrink();
-
-    final colors = context.ewuColors;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8.0),
-      child: Row(
+  List<Widget> _quizzes(BuildContext context, CoursePart p) {
+    final c = context.ewuColors;
+    final list = p.quizzes!;
+    final name = p.label == 'Quizzes' ? 'Quiz' : 'Short quiz';
+    return [
+      EwuHeading(
+        p.label,
+        side: list.isEmpty
+            ? 'Out of ${MarksNeeded.number(p.max)}'
+            : 'Counts as ${MarksNeeded.number(marksController.calculateQuizzes(list))} of ${MarksNeeded.number(p.max)}',
+      ),
+      EwuGroup(
         children: [
-          Expanded(
-            child: Text(
-              label,
-              style: GoogleFonts.sora(
-                color: colors.primaryText,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
+          for (final (i, ctrl) in list.indexed)
+            MarkRow(
+              key: ObjectKey(ctrl),
+              label: '$name ${i + 1}',
+              controller: ctrl,
+              hint: 'Mark',
+              onChanged: (_) => onMarksChanged(),
+              onRemove: () {
+                list.removeAt(i);
+                onMarksChanged();
+              },
+            ),
+          InkWell(
+            onTap: () {
+              list.add(TextEditingController());
+              onMarksChanged();
+            },
+            child: SizedBox(
+              height: 52,
+              width: double.infinity,
+              child: Center(
+                child: Text('Add a ${name.toLowerCase()}', style: EwuText.body(c.accent, weight: FontWeight.w600)),
               ),
             ),
-          ),
-          Container(
-            width: 140,
-            height: 42,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            decoration: BoxDecoration(
-              color: colors.surfaceNavyBlue,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: colors.borderSubtle),
-            ),
-            child: Row(
-              children: [
-                Text('/ ', style: TextStyle(color: colors.secondaryText, fontSize: 13)),
-                Text(dist.toStringAsFixed(0), style: TextStyle(color: colors.secondaryText, fontSize: 13)),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextField(
-                    controller: ctrl,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    textAlign: TextAlign.end,
-                    style: GoogleFonts.sora(
-                      color: colors.primaryText,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                    ),
-                    decoration: const InputDecoration(isDense: true, border: InputBorder.none, contentPadding: EdgeInsets.zero),
-                    onChanged: (v) => onMarksChanged(),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          Icon(
-            Icons.check_rounded,
-            size: 20,
-            color: ctrl.text.isNotEmpty ? const Color(0xFF10B981) : Colors.transparent,
           ),
         ],
       ),
-    );
+    ];
   }
+}
 
-  Widget _buildQuizSection(
-    BuildContext context,
-    String title,
-    List<TextEditingController> ctrls,
-    TextEditingController distCtrl,
-  ) {
-    double dist = double.tryParse(distCtrl.text) ?? 0;
-    if (dist <= 0) return const SizedBox.shrink();
+/// A name and a number that can be typed over.
+class MarkRow extends StatelessWidget {
+  final String label;
+  final TextEditingController controller;
+  final String? of;
+  final String hint;
+  final bool tooMuch;
+  final ValueChanged<String>? onChanged;
+  final VoidCallback? onRemove;
+  const MarkRow({
+    super.key,
+    required this.label,
+    required this.controller,
+    required this.hint,
+    this.of,
+    this.tooMuch = false,
+    this.onChanged,
+    this.onRemove,
+  });
 
-    final colors = context.ewuColors;
-    final calc = marksController.calculateQuizzes(ctrls);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              title,
-              style: GoogleFonts.sora(
-                color: colors.primaryCyan,
-                fontSize: 14,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            Text(
-              'Calc: ${calc.toStringAsFixed(1)} / ${dist.toStringAsFixed(1)} (${marksController.quizStrategy})',
-              style: GoogleFonts.sora(color: colors.secondaryText, fontSize: 11),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        ...ctrls.asMap().entries.map((entry) {
-          int index = entry.key;
-          var ctrl = entry.value;
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 8.0),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Container(
-                    height: 42,
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    decoration: BoxDecoration(
-                      color: colors.surfaceNavyBlue,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: colors.borderSubtle),
-                    ),
-                    child: Center(
-                      child: TextField(
-                        controller: ctrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        style: GoogleFonts.sora(color: colors.primaryText, fontSize: 14),
-                        decoration: InputDecoration(
-                          hintText: 'Quiz ${index + 1} mark',
-                          hintStyle: TextStyle(color: colors.secondaryText, fontSize: 13),
-                          border: InputBorder.none,
-                          isDense: true,
-                        ),
-                        onChanged: (v) => onMarksChanged(),
-                      ),
-                    ),
-                  ),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.remove_circle_outline, color: Colors.redAccent, size: 20),
-                  onPressed: () {
-                    ctrls.removeAt(index);
-                    onMarksChanged();
-                  },
-                ),
-              ],
-            ),
-          );
-        }),
-        Row(
-          children: [
-            Expanded(
-              child: Container(
-                height: 46,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                decoration: BoxDecoration(
-                  color: colors.surfaceNavyBlue,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: colors.borderSubtle),
-                ),
-                child: Center(
-                  child: TextField(
-                    readOnly: true,
-                    onTap: () {
-                      ctrls.add(TextEditingController());
-                      onMarksChanged();
-                    },
-                    decoration: InputDecoration(
-                      hintText: 'Add mark',
-                      hintStyle: TextStyle(color: colors.secondaryText, fontSize: 14),
-                      border: InputBorder.none,
-                      isDense: true,
-                    ),
-                  ),
+  @override
+  Widget build(BuildContext context) {
+    final c = context.ewuColors;
+    return Padding(
+      padding: const EdgeInsets.only(left: 16, right: 16),
+      child: Row(
+        children: [
+          Expanded(
+            child: ExcludeSemantics(child: Text(label, style: EwuText.body(c.textPrimary))),
+          ),
+          SizedBox(
+            width: MediaQuery.textScalerOf(context).scale(68).clamp(68, 110),
+            child: Semantics(
+              label: label,
+              child: TextField(
+                controller: controller,
+                onChanged: onChanged,
+                textAlign: TextAlign.end,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
+                style: EwuText.headline(tooMuch ? c.error : c.textPrimary, tabular: true),
+                decoration: InputDecoration(
+                  hintText: hint,
+                  hintStyle: EwuText.body(c.accent, weight: FontWeight.w600),
+                  filled: false,
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: c.accent, width: 2)),
+                  contentPadding: const EdgeInsets.symmetric(vertical: 14),
                 ),
               ),
             ),
-            const SizedBox(width: 12),
-            GestureDetector(
-              onTap: () {
-                ctrls.add(TextEditingController());
-                onMarksChanged();
-              },
-              child: Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: colors.primaryCyan.withValues(alpha: 0.1),
-                  shape: BoxShape.circle,
-                  border: Border.all(color: colors.primaryCyan.withValues(alpha: 0.3)),
-                ),
-                child: Icon(Icons.add_rounded, color: colors.primaryCyan, size: 24),
-              ),
+          ),
+          if (of != null)
+            SizedBox(
+              width: MediaQuery.textScalerOf(context).scale(50).clamp(50, 80),
+              child: Text(of!,
+                  textAlign: TextAlign.end, style: EwuText.label(tooMuch ? c.error : c.textSecondary, weight: FontWeight.w400)),
             ),
-          ],
-        ),
-      ],
+          if (onRemove != null)
+            IconButton(
+              tooltip: 'Remove $label',
+              visualDensity: VisualDensity.compact,
+              onPressed: onRemove,
+              icon: Icon(Icons.close_rounded, size: 20, color: c.textMuted),
+            ),
+        ],
+      ),
     );
   }
 }

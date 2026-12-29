@@ -3,10 +3,12 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../providers/supabase_provider.dart';
 import '../services/cache_service.dart';
-import '../data/data_providers.dart';
 import '../models/profile.dart';
-import '../config/supabase_config.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import '../config/supabase_config.dart';
+import '../data/data_providers.dart';
+import '../services/fcm_service.dart';
+import '../web/session_passwords.dart';
 
 part 'auth_repository.g.dart';
 
@@ -14,7 +16,7 @@ class AuthRepository {
   final SupabaseClient _supabase;
   final CacheService _cache;
 
-  /// Local cleanup run before the session ends (drop the user's local data).
+  /// Device/local cleanup run before the session ends (push unregister, local user data).
   final Future<void> Function()? _beforeSignOut;
 
   AuthRepository(this._supabase, this._cache, [this._beforeSignOut]);
@@ -26,12 +28,6 @@ class AuthRepository {
   User? get currentUser => _supabase.auth.currentUser;
 
   // Sign up with Email and Password
-  Future<AuthResponse> signUpWithEmailPassword({
-    required String email,
-    required String password,
-  }) async {
-    return await _supabase.auth.signUp(email: email, password: password);
-  }
 
   // Sign in with Email and Password
   Future<AuthResponse> signInWithEmailPassword({
@@ -43,7 +39,7 @@ class AuthRepository {
       password: password,
     );
     if (res.user != null) {
-      await ensureProfileExists(res.user!);
+      await _cache.saveLastUserId(res.user!.id);
     }
     return res;
   }
@@ -71,6 +67,7 @@ class AuthRepository {
 
   // Sign out
   Future<void> signOut() async {
+    SessionPasswords.clear();
     try {
       await _beforeSignOut?.call();
     } catch (_) {}
@@ -87,52 +84,38 @@ class AuthRepository {
     }
   }
 
-  // Ensure profile exists immediately after login
+  // Google Sign In
+  /// Google on the website signs in without passing through this class, so the
+  /// profile is also checked when a session appears (see main.dart).
   Future<void> ensureProfileExists(User user) async {
-    try {
-      final existingProfile = await _supabase
-          .from('profiles')
-          .select('id')
-          .eq('id', user.id)
-          .maybeSingle();
+    final existingProfile = await _supabase
+        .from('profiles')
+        .select('id')
+        .eq('id', user.id)
+        .maybeSingle();
 
-      if (existingProfile == null) {
-        final fullName = user.userMetadata?['full_name'] ?? 
-                         user.userMetadata?['name'] ?? 
-                         user.userMetadata?['displayName'] ?? 
-                         'New Student';
-        
-        await _supabase.from('profiles').upsert({
-          'id': user.id,
-          'full_name': fullName,
-          'nickname': fullName.toString().split(' ').first,
-          'photo_url': user.userMetadata?['avatar_url'] ?? user.userMetadata?['picture'],
-          'onboarding_status': 'registered',
-        });
-      }
-      // Persistence: Save identity to local cache for Zero-Wait entry
-      await _cache.saveLastUserId(user.id);
-    } catch (e) {
-      if (kDebugMode) debugPrint('[AuthRepository] ensureProfileExists error: $e');
+    if (existingProfile == null) {
+      final fullName = user.userMetadata?['full_name'] ?? 
+                       user.userMetadata?['name'] ?? 
+                       user.userMetadata?['displayName'] ?? 
+                       'New Student';
+      
+      await _supabase.from('profiles').upsert({
+        'id': user.id,
+        'full_name': fullName,
+        'nickname': fullName.toString().split(' ').first,
+        'photo_url': user.userMetadata?['avatar_url'] ?? user.userMetadata?['picture'],
+        'onboarding_status': 'registered',
+      });
     }
+    // Persistence: Save identity to local cache for Zero-Wait entry
+    await _cache.saveLastUserId(user.id);
   }
 
-  // Google Sign In
+  /// Null on the website: the browser leaves for Google and comes back signed in.
   Future<AuthResponse?> signInWithGoogle() async {
     if (kIsWeb) {
-      final origin = Uri.base.origin;
-      String redirectUrl;
-      final segments = Uri.base.pathSegments.where((s) => s.isNotEmpty).toList();
-      if (segments.isNotEmpty && segments.first == 'ewumatepwa') {
-        redirectUrl = '$origin/ewumatepwa/';
-      } else {
-        redirectUrl = '$origin/';
-      }
-
-      await _supabase.auth.signInWithOAuth(
-        OAuthProvider.google,
-        redirectTo: redirectUrl,
-      );
+      await _supabase.auth.signInWithOAuth(OAuthProvider.google, redirectTo: '${Uri.base.origin}/');
       return null;
     }
 
@@ -170,8 +153,13 @@ class AuthRepository {
 AuthRepository authRepository(Ref ref) {
   final cache = ref.watch(cacheServiceProvider);
   return AuthRepository(ref.watch(supabaseClientProvider), cache, () async {
+    // While the session is still valid: stop silent pushes and notification token
+    // (bounded so slow/offline FCM never stalls sign-out), then drop local user data.
     try {
       await ref.read(syncCoordinatorProvider)?.unregisterPush().timeout(const Duration(seconds: 3));
+    } catch (_) {}
+    try {
+      await ref.read(fcmServiceProvider).deleteTokenOnSignOut().timeout(const Duration(seconds: 3));
     } catch (_) {}
     await ref.read(appDatabaseProvider).clearUserData();
   });

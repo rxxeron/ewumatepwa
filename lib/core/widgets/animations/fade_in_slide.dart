@@ -7,12 +7,16 @@ class FadeInSlide extends StatefulWidget {
   final Duration delay;
   final double direction; // 1 for up, -1 for down
 
+  /// False shows the child at once (a screen the user has already seen).
+  final bool animate;
+
   const FadeInSlide({
     super.key,
     required this.child,
     this.duration = const Duration(milliseconds: 340),
     this.delay = Duration.zero,
     this.direction = 1,
+    this.animate = true,
   });
 
   @override
@@ -49,7 +53,9 @@ class _FadeInSlideState extends State<FadeInSlide>
       curve: Curves.easeOut,
     ));
 
-    if (widget.delay == Duration.zero) {
+    if (!widget.animate) {
+      _controller.value = 1;
+    } else if (widget.delay == Duration.zero) {
       _controller.forward();
     } else {
       Future.delayed(widget.delay, () {

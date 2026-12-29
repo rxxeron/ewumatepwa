@@ -17,6 +17,9 @@ class FakeSyncServer implements SyncApi {
 
   int checks = 0;
   int pulls = 0;
+
+  /// (scope, table) of every pull page, in order.
+  final List<(String, String)> pullLog = [];
   bool offline = false;
 
   /// Time one request takes, and the most requests that were open at once.
@@ -71,8 +74,9 @@ class FakeSyncServer implements SyncApi {
   Future<PullPage> pull(String scope, String table, {String? since, String? after, int limit = 1000}) async {
     _net();
     pulls++;
-    final s = since == null ? null : int.parse(since);
+    pullLog.add((scope, table));
     await _travel();
+    final s = since == null ? null : int.parse(since);
     final entries = (_rows[scope]?[table]?.entries.toList() ?? [])
       ..sort((a, b) => a.key.compareTo(b.key));
     final matching = entries

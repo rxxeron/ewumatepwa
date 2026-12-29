@@ -1,26 +1,35 @@
 import 'package:flutter/material.dart';
+import 'ewu_theme_extension.dart';
 
-/// Core palette constants. Prefer `context.ewuColors` in widgets so both
-/// dark and light themes stay consistent.
-class AppColors {
-  // Obsidian & Midnight Neutrals (Dark)
-  static const Color primaryNavy = Color(0xFF090C14); // Main Obsidian Scaffold
-  static const Color surfaceNavyBlue = Color(0xFF101521); // Primary Bento Surface
-  static const Color surfaceElevated = Color(0xFF171E2E); // Raised Card / Sheet
+/// The palette of the theme in use, for code that has no [BuildContext].
+/// Prefer `context.ewuColors` in widgets. These follow light and dark mode too:
+/// they are getters, so they can not be part of a `const` expression.
+abstract final class AppColors {
+  static EwuColors get _c => EwuColors.current;
 
-  // Restrained Gen-Z Accents
-  static const Color primaryCyan = Color(0xFF22D3EE); // Electric Cyan (Primary Action / Live)
-  static const Color secondarySoftBlue = Color(0xFF818CF8); // Soft Indigo (Secondary / Academic)
+  // Page, card, raised
+  static Color get primaryNavy => _c.bg;
+  static Color get surfaceNavyBlue => _c.surface;
+  static Color get surfaceElevated => _c.surfaceRaised;
+
+  // The one accent, and the colour of text and icons on it
+  static Color get primaryCyan => _c.accent;
+  static Color get secondarySoftBlue => _c.accentSecondary;
+  static Color get onAccent => _c.onAccent;
 
   // Text
-  static const Color primaryText = Color(0xFFF8FAFC);
-  static const Color secondaryText = Color(0xFF94A3B8);
-  static const Color mutedText = Color(0xFF64748B);
+  static Color get primaryText => _c.textPrimary;
+  static Color get secondaryText => _c.textSecondary;
+  static Color get mutedText => _c.textMuted;
 
-  // Semantic Colors
-  static const Color success = Color(0xFF34D399); // Emerald
-  static const Color warning = Color(0xFFFBBF24); // Amber
-  static const Color error = Color(0xFFF87171); // Coral Red
-  static const Color academic = Color(0xFFA78BFA); // Soft Violet
-  static const Color info = Color(0xFF38BDF8); // Sky Blue
+  // Lines and shadows
+  static Color get line => _c.borderSubtle;
+  static Color get shadow => _c.shadow;
+
+  // Status
+  static Color get success => _c.success;
+  static Color get warning => _c.warning;
+  static Color get error => _c.error;
+  static Color get academic => _c.academic;
+  static Color get info => _c.info;
 }

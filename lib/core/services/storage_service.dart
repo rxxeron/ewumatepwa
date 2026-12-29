@@ -1,27 +1,35 @@
 import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-class StorageService {
-  final _supabase = Supabase.instance.client;
 
+import '../utils/storage_url.dart';
+
+/// Uploads to Supabase Storage. Returns object references
+/// (`<bucket>/<path>?v=<time>`), never full URLs, so a stored value keeps
+/// working when the project (and so its URL) changes. Display them through
+/// StorageUrl / StorageImage.
+class StorageService {
+  final SupabaseClient? _client;
+  StorageService([this._client]);
+
+  SupabaseClient get _supabase => _client ?? Supabase.instance.client;
+
+  static const profileBucket = 'profile_images';
+
+  /// Replaces the user's avatar (`profile_images/<uid>/avatar.<ext>`).
   Future<String?> uploadProfileImage(XFile file, String uid) async {
     try {
-      final ext = file.path.contains('.') ? '.${file.path.split('.').last}' : '';
-      final String fileName = 'profile_$uid$ext';
-      final bytes = await file.readAsBytes();
-
-      // Ensure you have a bucket named 'profile-images' with public access
-      await _supabase.storage.from('profile_images').uploadBinary(
-            fileName,
-            bytes,
-            fileOptions: const FileOptions(upsert: true),
+      final name = file.name.isNotEmpty ? file.name : file.path;
+      final ext = name.contains('.') ? name.split('.').last.toLowerCase() : 'jpg';
+      final path = '$uid/avatar.$ext';
+      await _supabase.storage.from(profileBucket).uploadBinary(
+            path,
+            await file.readAsBytes(),
+            fileOptions: const FileOptions(cacheControl: '0', upsert: true),
           );
-
-      final String publicUrl =
-          _supabase.storage.from('profile_images').getPublicUrl(fileName);
-      return publicUrl;
+      return StorageUrl.objectRef(profileBucket, path, version: DateTime.now().millisecondsSinceEpoch);
     } catch (e) {
-      if (kDebugMode) debugPrint("Error uploading image: $e");
+      if (kDebugMode) debugPrint('Error uploading image: $e');
       return null;
     }
   }

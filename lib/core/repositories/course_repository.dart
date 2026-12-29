@@ -67,8 +67,8 @@ class CourseRepository {
   Future<List<CourseMetadata>> searchCourses(String query) async {
     final all = await getAllCourses();
     if (query.isEmpty) return all;
-    final q = query.replaceAll(' ', '').toUpperCase();
-    final byCode = all.where((c) => c.code.replaceAll(' ', '').toUpperCase().contains(q)).toList()
+    final q = normCourse(query);
+    final byCode = all.where((c) => normCourse(c.code).contains(q)).toList()
       ..sort((a, b) {
         final ap = a.code.toUpperCase().startsWith(q) ? 0 : 1;
         final bp = b.code.toUpperCase().startsWith(q) ? 0 : 1;
@@ -90,7 +90,7 @@ class CourseRepository {
     String? cycleType,
   }) async {
     final sem = normSemester(semesterCode);
-    final base = courseCode.replaceAll(' ', '').toUpperCase();
+    final base = normCourse(courseCode);
     String alt = '';
     final reg3 = RegExp(r'^([A-Z]{2,4})(\d{3})$');
     final reg4 = RegExp(r'^([A-Z]{2,4})7(\d{3})$');
@@ -105,7 +105,7 @@ class CourseRepository {
     final local = await _semesterRows(sem);
     if (local.isNotEmpty) {
       final matched = local.where((e) {
-        final c = '${e['course_code'] ?? ''}'.toUpperCase().replaceAll(' ', '');
+        final c = normCourse('${e['course_code'] ?? ''}');
         return c == base || (alt.isNotEmpty && c == alt) || c.contains(base);
       });
       return matched.map((e) => _mapToCourseSection(Map<String, dynamic>.from(e))).toList();

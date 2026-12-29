@@ -1,26 +1,28 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:file_picker/file_picker.dart';
-import 'package:go_router/go_router.dart';
 
-import '../../../core/data/data_providers.dart';
-import '../../../core/data/repos/local_first.dart';
 import '../../../core/providers/academic_providers.dart';
-import '../../../core/providers/supabase_provider.dart';
-import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/ewu_theme_extension.dart';
+import '../../../core/theme/ewu_tokens.dart';
 import '../../../core/utils/course_utils.dart';
+import '../../../core/utils/error_utils.dart';
+import '../../../core/utils/normalize.dart';
+import '../../../core/widgets/ewu_campus.dart';
 import '../../../core/widgets/ewumate_app_bar.dart';
 import '../../../core/widgets/glass_kit.dart';
-import '../repositories/faculty_assignment_repository.dart';
-import 'faculty_assignment/widgets/faculty_assignment_stepper.dart';
-import 'faculty_assignment/widgets/add_courses_step.dart';
-import 'faculty_assignment/widgets/upload_proof_step.dart';
-import 'faculty_assignment/widgets/faculty_submissions_sheet.dart';
-import 'faculty_assignment/widgets/course_search_modal.dart';
+import '../../../core/widgets/primitives/ewu_chips.dart';
+import '../../../core/widgets/primitives/ewu_empty_state.dart';
+import '../../../core/widgets/primitives/ewu_form.dart';
+import '../../../core/widgets/primitives/ewu_group.dart';
+import '../../../core/widgets/primitives/ewu_picker.dart';
+import '../../../core/widgets/primitives/ewu_pill_button.dart';
+import '../../../core/widgets/primitives/ewu_stats.dart';
+import '../../../core/widgets/primitives/ewu_upload.dart';
+import '../data/faculty_assignment_repository.dart';
+import 'faculty_assignment/my_faculty_reports_screen.dart';
 import 'faculty_assignment/widgets/proof_preview_dialog.dart';
 
 class FacultyAssignmentScreen extends ConsumerStatefulWidget {
@@ -38,11 +40,14 @@ class FacultyAssignmentScreen extends ConsumerStatefulWidget {
 }
 
 class _FacultyAssignmentScreenState extends ConsumerState<FacultyAssignmentScreen> {
-  int _currentStep = 0; // 0: Assign Courses, 1: Upload Proof
+  int _currentStep = 0; // 0: who teaches, 1: the proof
 
   // Semester State
-  String _selectedSemester = 'Summer2026';
-  List<String> _availableSemesters = ['Spring2026', 'Summer2026', 'Fall2026'];
+  String _selectedSemester = _compact(termOn(DateTime.now()));
+  late List<String> _availableSemesters = [_selectedSemester];
+
+  /// "Fall2026", the form this screen's lists use.
+  static String _compact(String semester) => semesterLabel(semester).replaceAll(' ', '');
 
   // Master Data
   List<Map<String, dynamic>> _facultyMaster = [];
@@ -52,7 +57,7 @@ class _FacultyAssignmentScreenState extends ConsumerState<FacultyAssignmentScree
 
   // Builder State
   String? _selectedCourseCode;
-  String _selectedSectionNumber = '1';
+  String? _selectedSectionNumber;
   String _selectedSessionType = 'Theory'; // 'Theory' or 'Lab'
   Map<String, dynamic>? _selectedFaculty;
 
@@ -62,53 +67,38 @@ class _FacultyAssignmentScreenState extends ConsumerState<FacultyAssignmentScree
   // Step 2: Proof
   Uint8List? _proofBytes;
   String? _proofFileName;
-  int _proofFileSize = 0;
+  static const _maxProof = 10 * 1024 * 1024;
 
   bool _isLoading = true;
   bool _isSubmitting = false;
+  bool _sent = false;
 
   @override
   void initState() {
     super.initState();
-    final currentSem = ref.read(currentSemesterCodeProvider).value ?? 'Summer2026';
-    _selectedSemester = currentSem.replaceAll(' ', '');
-
     _loadInitialData();
   }
 
   Future<void> _loadInitialData() async {
     try {
       final repo = ref.read(facultyAssignmentRepositoryProvider);
-      final supabase = ref.read(supabaseClientProvider);
 
-      // 1. Fetch Faculty Master List
+      try {
+        final current = await ref.read(currentSemesterCodeProvider.future);
+        if (current != null) _selectedSemester = _compact(current);
+      } catch (e) {
+        debugPrint('[FacultyAssignment] Current semester unavailable: $e');
+      }
+
+      // 1. Faculty master list
       final facList = await repo.fetchFacultyMasterList();
 
-      // 2. Fetch Available Semesters
+      // 2. Recent semesters (the selected one always listed)
       try {
-        final semRes = await LocalFirst(ref.read(appDatabaseProvider)).rows(
-          'semesters',
-          compare: rowOrder('created_at', ascending: false),
-          limit: 10,
-          server: () async => List<Map<String, dynamic>>.from(await supabase
-              .from('semesters')
-              .select('title')
-              .order('created_at', ascending: false)
-              .limit(10)),
-        );
-
-        if ((semRes as List).isNotEmpty) {
-          final fetchedSems = (semRes as List)
-              .map((e) => e['title']?.toString().replaceAll(' ', '') ?? '')
-              .where((s) => s.isNotEmpty)
-              .toList();
-
-          if (fetchedSems.isNotEmpty) {
-            if (!fetchedSems.contains(_selectedSemester)) {
-              fetchedSems.insert(0, _selectedSemester);
-            }
-            _availableSemesters = fetchedSems.toSet().toList();
-          }
+        final fetchedSems = await repo.recentSemesters();
+        if (fetchedSems.isNotEmpty) {
+          if (!fetchedSems.contains(_selectedSemester)) fetchedSems.insert(0, _selectedSemester);
+          _availableSemesters = fetchedSems.toSet().toList();
         }
       } catch (e) {
         debugPrint('[FacultyAssignment] Using default semester list: $e');
@@ -131,172 +121,10 @@ class _FacultyAssignmentScreenState extends ConsumerState<FacultyAssignmentScree
   }
 
   Future<void> _loadDataForSemester(String semesterCode, {List<Map<String, dynamic>>? facList}) async {
-    final supabase = ref.read(supabaseClientProvider);
-    final user = supabase.auth.currentUser;
-    final local = LocalFirst(ref.read(appDatabaseProvider), userId: user?.id);
-    final cleanSem = semesterCode.replaceAll(' ', '');
-    final safeSem = cleanSem.toLowerCase();
-
-    // 1. Fetch Enrolled Courses for User in selected semester
-    List<Map<String, dynamic>> enrolled = [];
-    if (user != null) {
-      final spaceSem = cleanSem.replaceAllMapped(RegExp(r'([a-zA-Z]+)(\d+)'), (m) => '${m[1]} ${m[2]}');
-      final possibleCodes = [cleanSem, safeSem, spaceSem, semesterCode];
-
-      try {
-        final enrollRes = await local.rows(
-          'enrollments',
-          where: (r) => r['user_id'] == user.id && possibleCodes.contains(r['semester_code']),
-          server: () async => List<Map<String, dynamic>>.from(await supabase
-              .from('enrollments')
-              .select('course_code, section, semester_code')
-              .eq('user_id', user.id)
-              .inFilter('semester_code', possibleCodes)),
-        );
-
-        if ((enrollRes as List).isNotEmpty) {
-          for (var item in enrollRes) {
-            final cCode = (item['course_code'] ?? '').toString().trim().toUpperCase();
-            final secNum = (item['section'] ?? '').toString().trim();
-            if (cCode.isNotEmpty) {
-              enrolled.add({
-                'course_code': cCode,
-                'section': secNum.isEmpty ? '1' : secNum,
-                'semester_code': item['semester_code'] ?? cleanSem,
-                'course_name': CourseUtils.getCourseTitle(cCode),
-              });
-            }
-          }
-        }
-      } catch (e) {
-        debugPrint('[FacultyAssignment] Enrollments fetch error: $e');
-      }
-
-      // Fallback to weekly_grid_cache
-      if (enrolled.isEmpty) {
-        try {
-          final stateRes = await local.row(
-            'user_semester_states',
-            where: (r) => r['user_id'] == user.id && possibleCodes.contains(r['semester_code']),
-            server: () => supabase
-                .from('user_semester_states')
-                .select('weekly_grid_cache')
-                .eq('user_id', user.id)
-                .inFilter('semester_code', possibleCodes)
-                .maybeSingle(),
-          );
-
-          final grid = stateRes?['weekly_grid_cache'] as Map<String, dynamic>? ?? {};
-          final Set<String> seen = {};
-
-          for (final dayClasses in grid.values) {
-            if (dayClasses is List) {
-              for (final c in dayClasses) {
-                final cCode = (c['courseCode'] ?? c['course_code'] ?? '').toString().trim().toUpperCase();
-                final sec = (c['section'] ?? c['section_number'] ?? c['sec'] ?? '').toString().trim();
-                final cName = (c['courseName'] ?? c['course_name'] ?? c['title'] ?? '').toString().trim();
-                final key = '${cCode}_$sec';
-                if (cCode.isNotEmpty && !seen.contains(key)) {
-                  seen.add(key);
-                  if (cName.isNotEmpty) {
-                    CourseUtils.registerTitles({cCode: cName});
-                  }
-                  enrolled.add({
-                    'course_code': cCode,
-                    'section': sec.isEmpty ? '1' : sec,
-                    'semester_code': cleanSem,
-                    'course_name': cName.isNotEmpty ? cName : CourseUtils.getCourseTitle(cCode),
-                  });
-                }
-              }
-            }
-          }
-        } catch (e) {
-          debugPrint('[FacultyAssignment] Weekly grid fallback error: $e');
-        }
-      }
-    }
-
-    // 2. Fetch Course Catalog for selected semester
-    final Map<String, List<String>> sectionsMap = {};
-    try {
-      final catalogRes = await local.rows(
-        'courses_$safeSem',
-        limit: 3000,
-        server: () async => List<Map<String, dynamic>>.from(await supabase
-            .from('courses_$safeSem')
-            .select('course_code, section_number')
-            .limit(3000)),
-      );
-
-      for (var row in catalogRes as List) {
-        final code = (row['course_code'] ?? row['code'] ?? '').toString().trim().toUpperCase();
-        final sec = (row['section_number'] ?? row['section'] ?? '').toString().trim();
-
-        if (code.isNotEmpty && RegExp(r'\d').hasMatch(code)) {
-          if (sec.isNotEmpty) {
-            sectionsMap.putIfAbsent(code, () => []);
-            if (!sectionsMap[code]!.contains(sec)) {
-              sectionsMap[code]!.add(sec);
-            }
-          }
-        }
-      }
-    } catch (e) {
-      debugPrint('[FacultyAssignment] Catalog query error for courses_$safeSem: $e');
-    }
-
-    // Master list fallback from course_metadata
-    try {
-      final metaRes = await local.rows(
-        'course_metadata',
-        compare: rowOrder('code'),
-        limit: 3000,
-        server: () async => List<Map<String, dynamic>>.from(await supabase
-            .from('course_metadata')
-            .select('code, name')
-            .order('code', ascending: true)
-            .limit(3000)),
-      );
-
-      final Map<String, String> metaTitles = {};
-      for (var row in metaRes as List) {
-        final code = (row['code'] ?? '').toString().trim().toUpperCase();
-        final name = (row['name'] ?? '').toString().trim();
-        if (code.isNotEmpty && RegExp(r'\d').hasMatch(code)) {
-          if (!sectionsMap.containsKey(code)) {
-            sectionsMap[code] = List.generate(20, (i) => (i + 1).toString());
-          }
-          if (name.isNotEmpty) {
-            metaTitles[code] = name;
-          }
-        }
-      }
-      if (metaTitles.isNotEmpty) {
-        CourseUtils.registerTitles(metaTitles);
-      }
-    } catch (e) {
-      debugPrint('[FacultyAssignment] course_metadata error: $e');
-    }
-
-    // Refresh enrolled course names now that metadata is registered
-    for (var item in enrolled) {
-      final cCode = (item['course_code'] ?? '').toString();
-      final currentName = (item['course_name'] ?? '').toString();
-      if (currentName.isEmpty || currentName == cCode) {
-        item['course_name'] = CourseUtils.getCourseTitle(cCode);
-      }
-    }
-
+    final data = await ref.read(facultyAssignmentRepositoryProvider).semesterCourses(semesterCode);
+    final enrolled = data.enrolled;
+    final sectionsMap = data.sections;
     final courseCodes = sectionsMap.keys.toList()..sort();
-    for (var code in sectionsMap.keys) {
-      sectionsMap[code]!.sort((a, b) {
-        final intA = int.tryParse(a);
-        final intB = int.tryParse(b);
-        if (intA != null && intB != null) return intA.compareTo(intB);
-        return a.compareTo(b);
-      });
-    }
 
     if (mounted) {
       setState(() {
@@ -313,334 +141,328 @@ class _FacultyAssignmentScreenState extends ConsumerState<FacultyAssignmentScree
     setState(() {
       _selectedSemester = newSem;
       _isLoading = true;
+      // Sections differ from semester to semester.
+      _selectedSectionNumber = null;
     });
     await _loadDataForSemester(newSem);
   }
 
-  void _quickFillEnrolled(String code, String section) {
-    HapticFeedback.lightImpact();
-    setState(() {
-      _selectedCourseCode = code;
-      _selectedSectionNumber = section;
-    });
+  void _say(String text) => ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(text)));
+
+  /// A new course starts with its theory class; only the last one's lab stays picked.
+  void _setCourse(String code, String? section) => setState(() {
+        _selectedCourseCode = code;
+        _selectedSectionNumber = section;
+        _selectedSessionType = 'Theory';
+      });
+
+  Future<void> _pickCourse() async {
+    final code = await showEwuPicker<String>(
+      context,
+      title: 'Course',
+      hint: 'Code or name',
+      selected: _selectedCourseCode,
+      options: [for (final c in _availableCourseCodes) EwuOption(c, c, subtitle: CourseUtils.getCourseTitle(c))],
+    );
+    if (code != null && mounted) _setCourse(code, null);
+  }
+
+  Future<void> _pickTeacher() async {
+    final teacher = await showEwuPicker<Map<String, dynamic>>(
+      context,
+      title: 'Teacher',
+      hint: 'Name or initials',
+      selected: _selectedFaculty,
+      options: [
+        for (final f in _facultyMaster)
+          if ('${f['short_name'] ?? ''}'.trim().isNotEmpty)
+            EwuOption(f, '${f['full_name'] ?? f['short_name']}',
+                subtitle: ['${f['short_name']}', '${f['designation_name'] ?? ''}'].where((s) => s.isNotEmpty).join(', ')),
+      ],
+    );
+    if (teacher != null && mounted) setState(() => _selectedFaculty = teacher);
   }
 
   void _addAssignment() {
+    final code = _selectedCourseCode!.trim().toUpperCase(), section = _selectedSectionNumber!.trim();
+    final teacher = _selectedFaculty!;
+    if (_addedAssignments.any((e) =>
+        e.courseCode == code && e.sectionNumber == section && e.sessionType == _selectedSessionType)) {
+      return _say('$code section $section, ${_selectedSessionType.toLowerCase()} is already in your list.');
+    }
     HapticFeedback.lightImpact();
-
-    if (_selectedCourseCode == null || _selectedCourseCode!.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select a course code.')),
-      );
-      return;
-    }
-
-    if (_selectedFaculty == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select an assigned faculty member.')),
-      );
-      return;
-    }
-
-    final cleanCode = _selectedCourseCode!.trim().toUpperCase();
-    final cleanSec = _selectedSectionNumber.trim();
-    final facInit = (_selectedFaculty!['short_name'] ?? '').toString().toUpperCase();
-    final facName = _selectedFaculty!['full_name']?.toString();
-    final facDesig = _selectedFaculty!['designation_name']?.toString();
-
-    // Check duplicate
-    final exists = _addedAssignments.any(
-      (e) =>
-          e.courseCode.toUpperCase() == cleanCode &&
-          e.sectionNumber == cleanSec &&
-          e.sessionType.toLowerCase() == _selectedSessionType.toLowerCase(),
-    );
-
-    if (exists) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('$cleanCode Sec $cleanSec ($_selectedSessionType) is already added.'),
-          backgroundColor: const Color(0xFF0D2342),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-      return;
-    }
-
     setState(() {
-      _addedAssignments.add(
-        FacultyAssignmentItem(
-          courseCode: cleanCode,
-          sectionNumber: cleanSec,
-          sessionType: _selectedSessionType,
-          facultyInitial: facInit,
-          facultyFullName: facName,
-          facultyDesignation: facDesig,
-        ),
-      );
-
-      // If user added Theory and it was successful, keep course code & section ready for adding Lab faculty if desired
-      if (_selectedSessionType == 'Theory') {
-        _selectedSessionType = 'Lab';
-        _selectedFaculty = null;
-      } else {
-        _selectedSessionType = 'Theory';
-        _selectedFaculty = null;
-      }
+      _addedAssignments.add(FacultyAssignmentItem(
+        courseCode: code,
+        sectionNumber: section,
+        sessionType: _selectedSessionType,
+        facultyInitial: '${teacher['short_name'] ?? ''}'.toUpperCase(),
+        facultyFullName: teacher['full_name']?.toString(),
+        facultyDesignation: teacher['designation_name']?.toString(),
+      ));
+      // Ready for the lab of the same section, often with another teacher.
+      _selectedSessionType = _selectedSessionType == 'Theory' ? 'Lab' : 'Theory';
+      _selectedFaculty = null;
     });
+  }
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Added $cleanCode Sec $cleanSec → $facInit'),
-        backgroundColor: const Color(0xFF0D2342),
-        duration: const Duration(seconds: 2),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+  void _setProof(Uint8List bytes, String name) {
+    if (bytes.length > _maxProof) return _say('That file is ${fileSize(bytes.length)}. The limit is 10 MB.');
+    setState(() {
+      _proofBytes = bytes;
+      _proofFileName = name;
+    });
   }
 
   Future<void> _pickProofFile() async {
     HapticFeedback.lightImpact();
     try {
-      final file = await FilePicker.pickFile(
-        type: FileType.custom,
-        allowedExtensions: ['jpg', 'jpeg', 'png', 'pdf'],
-      );
-
-      if (file != null) {
-        final bytes = await file.readAsBytes();
-        if (!mounted) return;
-        setState(() {
-          _proofBytes = bytes;
-          _proofFileName = file.name;
-          _proofFileSize = file.lengthSync() ?? 0;
-        });
-        return;
-      }
+      final file = await FilePicker.pickFile(type: FileType.custom, allowedExtensions: ['jpg', 'jpeg', 'png', 'pdf']);
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
+      if (mounted) _setProof(bytes, file.name);
+      return;
     } catch (e) {
       debugPrint('[FilePicker] error: $e, falling back to ImagePicker');
     }
-
-    // Fallback to ImagePicker
     try {
-      final picker = ImagePicker();
-      final image = await picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
-      if (image != null) {
-        final bytes = await image.readAsBytes();
-        if (!mounted) return;
-        setState(() {
-          _proofBytes = bytes;
-          _proofFileName = image.name;
-          _proofFileSize = bytes.length;
-        });
-      }
+      final image = await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 85);
+      if (image == null) return;
+      final bytes = await image.readAsBytes();
+      if (mounted) _setProof(bytes, image.name);
     } catch (e) {
-      debugPrint('[ImagePicker] error: $e');
+      if (mounted) _say('Could not open that file. Try another one.');
     }
   }
 
   Future<void> _submitAssignment() async {
-    if (_addedAssignments.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please add at least one course assignment.')),
-      );
-      return;
-    }
-
-    if (_proofBytes == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please upload schedule screenshot proof.')),
-      );
-      return;
-    }
-
     setState(() => _isSubmitting = true);
     try {
-      final repo = ref.read(facultyAssignmentRepositoryProvider);
-      await repo.submitMultiAssignments(
-        semester: _selectedSemester,
-        items: _addedAssignments,
-        screenshotBytes: _proofBytes!,
-        fileName: _proofFileName ?? 'routine_proof.jpg',
-      );
-
-      if (mounted) {
-        HapticFeedback.heavyImpact();
-        showDialog(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            backgroundColor: const Color(0xFF0D2342),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
-              side: BorderSide(color: AppColors.primaryCyan.withValues(alpha: 0.3)),
-            ),
-            title: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(
-                    color: AppColors.primaryCyan.withValues(alpha: 0.15),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(Icons.check_rounded, color: AppColors.primaryCyan, size: 22),
-                ),
-                const SizedBox(width: 12),
-                Text(
-                  'Submitted!',
-                  style: GoogleFonts.sora(color: Colors.white, fontWeight: FontWeight.w700),
-                ),
-              ],
-            ),
-            content: Text(
-              'Your faculty assignment request for ${_addedAssignments.length} course sessions has been submitted. Admins will verify your routine proof and update the schedule database.',
-              style: GoogleFonts.sora(color: Colors.white70, fontSize: 13, height: 1.5),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  context.pop();
-                },
-                child: Text(
-                  'Done',
-                  style: GoogleFonts.sora(
-                    color: AppColors.primaryCyan,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
-      }
+      await ref.read(facultyAssignmentRepositoryProvider).submitMultiAssignments(
+            semester: _selectedSemester,
+            items: _addedAssignments,
+            screenshotBytes: _proofBytes!,
+            fileName: _proofFileName ?? 'routine_proof.jpg',
+          );
+      if (!mounted) return;
+      ref.invalidate(myFacultyReportsProvider);
+      HapticFeedback.mediumImpact();
+      setState(() => _sent = true);
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Submission error: $e'),
-            backgroundColor: AppColors.error,
-          ),
-        );
-      }
+      if (mounted) _say(AuthErrorUtils.getFriendlyMessage(e));
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
   }
 
+  void _openReports() =>
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const MyFacultyReportsScreen()));
+
   @override
   Widget build(BuildContext context) {
-    final colors = context.ewuColors;
-
-    return FullGradientScaffold(
-      appBar: EWUmateAppBar(
-        title: 'Assign Faculty (Get Verified)',
-        showBack: true,
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.history_rounded, color: AppColors.primaryCyan),
-            tooltip: 'My Submissions',
-            onPressed: () => showFacultySubmissionsSheet(context, ref),
+    if (_isLoading) {
+      return const FullGradientScaffold(
+          appBar: EWUmateAppBar(title: 'Faculty Assignment', showBack: true), body: EwuLoading());
+    }
+    if (_sent) {
+      return EwuFormPage(
+        title: 'Faculty Assignment',
+        bottom: [
+          EwuPillButton(label: 'See my reports', height: 52, onPressed: _openReports),
+          const SizedBox(height: EwuSpace.sm),
+          EwuPillButton(
+              label: 'Done', height: 52, variant: EwuButtonVariant.secondary, onPressed: () => Navigator.of(context).maybePop()),
+        ],
+        children: const [
+          SizedBox(height: 60),
+          EwuEmptyState(
+            icon: Icons.mark_email_read_outlined,
+            title: 'Sent, thank you',
+            subtitle: 'We check your proof. Then everyone in the section sees the teacher.',
           ),
         ],
-      ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator(color: AppColors.primaryCyan))
-          : Column(
-              children: [
-                // Top 2-Step Wizard Bar
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-                  child: FacultyAssignmentStepper(
-                    currentStep: _currentStep,
-                    onStepTapped: (step) => setState(() => _currentStep = step),
-                  ),
-                ),
-
-                // Active Step Content
-                Expanded(
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 250),
-                    child: _buildStepView(colors),
-                  ),
-                ),
-              ],
-            ),
+      );
+    }
+    return EwuBack(
+      onBack: _currentStep == 0 ? null : () => setState(() => _currentStep = 0),
+      child: _currentStep == 0 ? _teacherPage(context) : _proofPage(context),
     );
   }
 
-  Widget _buildStepView(EwuColors colors) {
-    switch (_currentStep) {
-      case 0:
-        final availableSections = _selectedCourseCode != null
-            ? (_courseSectionsMap[_selectedCourseCode] ?? ['1'])
-            : ['1'];
-
-        return AddCoursesStep(
-          selectedSemester: _selectedSemester,
-          availableSemesters: _availableSemesters,
-          onSemesterChanged: _onSemesterChanged,
-          enrolledCourses: _enrolledCourses,
-          onQuickFillEnrolled: _quickFillEnrolled,
-          selectedCourseCode: _selectedCourseCode,
-          selectedSessionType: _selectedSessionType,
-          onSessionTypeChanged: (type) => setState(() => _selectedSessionType = type),
-          selectedSectionNumber: _selectedSectionNumber,
-          availableSections: availableSections,
-          onSectionChanged: (sec) => setState(() => _selectedSectionNumber = sec),
-          selectedFaculty: _selectedFaculty,
-          onFacultySelected: (fac) => setState(() => _selectedFaculty = fac),
-          facultyMaster: _facultyMaster,
-          onSearchCourse: () async {
-            final res = await showCourseSearchModal(
-              context: context,
-              availableCourseCodes: _availableCourseCodes,
-              courseSectionsMap: _courseSectionsMap,
-            );
-            if (res != null && mounted) {
-              setState(() {
-                _selectedCourseCode = res['code'];
-                _selectedSectionNumber = res['section'] ?? '1';
-              });
-            }
-          },
-          onAddAssignment: _addAssignment,
-          addedAssignments: _addedAssignments,
-          onRemoveAssignment: (idx) {
-            HapticFeedback.lightImpact();
-            setState(() => _addedAssignments.removeAt(idx));
-          },
-          onNextStep: () {
-            HapticFeedback.lightImpact();
-            setState(() => _currentStep = 1);
-          },
-          colors: colors,
-        );
-
-      case 1:
-      default:
-        return UploadProofStep(
-          assignments: _addedAssignments,
-          proofBytes: _proofBytes,
-          proofFileName: _proofFileName,
-          proofFileSize: _proofFileSize,
-          onPickFile: _pickProofFile,
-          onClearFile: () {
-            setState(() {
-              _proofBytes = null;
-              _proofFileName = null;
-              _proofFileSize = 0;
-            });
-          },
-          onPreviewFile: () => showProofPreviewDialog(
-            context: context,
-            proofBytes: _proofBytes,
-            proofFileName: _proofFileName,
+  Widget _teacherPage(BuildContext context) {
+    final c = context.ewuColors;
+    final sections = _courseSectionsMap[_selectedCourseCode] ?? const <String>[];
+    final section = _selectedSectionNumber;
+    final ready = _selectedCourseCode != null && section != null && _selectedFaculty != null;
+    final mine = '$_selectedCourseCode|$section';
+    return EwuFormPage(
+      title: 'Faculty Assignment',
+      actions: [
+        IconButton(
+          tooltip: 'My reports',
+          icon: Icon(Icons.history_rounded, color: c.textPrimary),
+          onPressed: _openReports,
+        ),
+      ],
+      bottom: [
+        EwuPillButton(
+          label: 'Next: add proof',
+          height: 52,
+          onPressed: _addedAssignments.isEmpty ? null : () => setState(() => _currentStep = 1),
+        ),
+      ],
+      children: [
+        const EwuSteps(step: 1, of: 2),
+        const SizedBox(height: EwuSpace.lg),
+        Text('Who is teaching?', style: EwuText.display(c.textPrimary)),
+        const SizedBox(height: EwuSpace.xs),
+        Text('Add sections whose teacher shows as not announced. We check your proof, then everyone sees it.',
+            style: EwuText.body(c.textSecondary)),
+        const SizedBox(height: EwuSpace.md),
+        if (_enrolledCourses.isNotEmpty) ...[
+          EwuChips<String>(
+            padding: EdgeInsets.zero,
+            items: {for (final e in _enrolledCourses) '${e['course_code']}|${e['section']}': '${e['course_code']}'},
+            selected: mine,
+            onSelected: (v) => _setCourse(v.split('|').first, v.split('|').last),
           ),
-          isSubmitting: _isSubmitting,
-          onBack: () => setState(() => _currentStep = 0),
-          onSubmit: _submitAssignment,
-          colors: colors,
-        );
-    }
+          const SizedBox(height: EwuSpace.sm),
+        ],
+        EwuFieldCard(
+          children: [
+            EwuSelect<String>(
+              label: 'Semester',
+              icon: Icons.event_outlined,
+              value: _selectedSemester,
+              items: {for (final s in _availableSemesters) s: semesterLabel(s)},
+              onChanged: _onSemesterChanged,
+            ),
+            EwuFieldPair(
+              EwuTapField(
+                label: 'Course',
+                icon: Icons.search_rounded,
+                value: _selectedCourseCode,
+                hint: 'Find it',
+                onTap: _pickCourse,
+              ),
+              EwuSelect<String>(
+                label: 'Section',
+                hint: 'Choose',
+                value: section,
+                items: {
+                  if (section != null && !sections.contains(section)) section: section,
+                  for (final s in sections) s: s,
+                },
+                onChanged: _selectedCourseCode == null ? null : (v) => setState(() => _selectedSectionNumber = v),
+              ),
+            ),
+            EwuSegments<String>(
+              items: const {'Theory': 'Theory', 'Lab': 'Lab'},
+              selected: _selectedSessionType,
+              onSelected: (v) => setState(() => _selectedSessionType = v),
+            ),
+            const SizedBox(height: EwuSpace.md),
+            EwuTapField(
+              label: 'Teacher',
+              icon: Icons.person_outline_rounded,
+              trailing: Icons.chevron_right_rounded,
+              value: _selectedFaculty == null ? null : '${_selectedFaculty!['short_name']}, ${_selectedFaculty!['full_name']}',
+              hint: 'Find the teacher',
+              onTap: _pickTeacher,
+            ),
+            Padding(
+              padding: const EdgeInsets.only(bottom: EwuSpace.md),
+              child: EwuPillButton(
+                label: 'Add to list',
+                icon: Icons.add_rounded,
+                height: 48,
+                variant: ready ? EwuButtonVariant.primary : EwuButtonVariant.secondary,
+                onPressed: ready ? _addAssignment : null,
+              ),
+            ),
+          ],
+        ),
+        if (_addedAssignments.isNotEmpty) ...[
+          const EwuHeading('Your list'),
+          EwuGroup(
+            children: [
+              for (final a in _addedAssignments)
+                FacultyReportRow(
+                  a,
+                  trailing: IconButton(
+                    tooltip: 'Remove ${a.courseCode}',
+                    icon: Icon(Icons.close_rounded, size: 20, color: c.textSecondary),
+                    onPressed: () => setState(() => _addedAssignments.remove(a)),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _proofPage(BuildContext context) {
+    final c = context.ewuColors;
+    final bytes = _proofBytes, name = _proofFileName ?? '';
+    final pdf = name.toLowerCase().endsWith('.pdf');
+    return EwuFormPage(
+      title: 'Faculty Assignment',
+      onBack: () => setState(() => _currentStep = 0),
+      bottom: [
+        EwuPillButton(
+          label: 'Send for checking',
+          height: 52,
+          isLoading: _isSubmitting,
+          onPressed: bytes == null || _isSubmitting ? null : _submitAssignment,
+        ),
+        const SizedBox(height: EwuSpace.sm),
+        EwuPillButton(
+          label: 'Back',
+          height: 52,
+          variant: EwuButtonVariant.secondary,
+          onPressed: _isSubmitting ? null : () => setState(() => _currentStep = 0),
+        ),
+      ],
+      children: [
+        const EwuSteps(step: 2, of: 2),
+        const SizedBox(height: EwuSpace.lg),
+        Text('Show us the notice', style: EwuText.display(c.textPrimary)),
+        const SizedBox(height: EwuSpace.xs),
+        Text('A screenshot of your portal schedule or the department\u2019s notice works best.',
+            style: EwuText.body(c.textSecondary)),
+        const SizedBox(height: EwuSpace.md),
+        if (bytes == null)
+          EwuUploadBox(
+            icon: Icons.add_a_photo_outlined,
+            title: 'Add a screenshot',
+            subtitle: 'JPG, PNG or PDF, up to 10 MB',
+            height: 200,
+            onTap: _pickProofFile,
+          )
+        else
+          EwuFileCard(
+            name: name,
+            size: bytes.length,
+            onTap: pdf ? null : () => showProofPreview(context, bytes),
+            onRemove: _isSubmitting
+                ? null
+                : () => setState(() {
+                      _proofBytes = null;
+                      _proofFileName = null;
+                    }),
+            child: pdf
+                ? null
+                : ClipRRect(
+                    borderRadius: BorderRadius.circular(EwuRadius.control),
+                    child: Image.memory(bytes, height: 180, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+                  ),
+          ),
+        const SizedBox(height: EwuSpace.md),
+        EwuGroup(children: [for (final a in _addedAssignments) FacultyReportRow(a)]),
+      ],
+    );
   }
 }

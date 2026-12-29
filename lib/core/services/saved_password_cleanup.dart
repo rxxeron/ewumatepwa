@@ -11,9 +11,7 @@ const advisingPlanKey = 'ewumate_advising_sniper_offline_v3';
 Future<void> removeSavedPortalPasswords() async {
   try {
     final prefs = await SharedPreferences.getInstance();
-    for (final key in ['portal_local_saved_password', 'portal_local_saved_id', 'portal_remember_credentials']) {
-      await prefs.remove(key);
-    }
+    await prefs.remove('portal_local_saved_password');
     final raw = prefs.getString(advisingPlanKey);
     if (raw == null) return;
     Object? plan;

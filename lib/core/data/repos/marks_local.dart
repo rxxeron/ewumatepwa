@@ -35,7 +35,7 @@ class MarksLocal {
       final existing = marks.where((m) => CourseUtils.areEquivalent('${m['course_code']}', code)).firstOrNull;
       result.add(existing ??
           {
-            'id': 'new_${CourseUtils.normalize(code)}',
+            'id': 'new_${normCourse(code)}',
             'user_id': userId,
             'semester_code': sem,
             'course_code': code,
@@ -68,8 +68,8 @@ class MarksLocal {
     final sem = normSemester(semesterCode);
     final row = Map<String, dynamic>.from(data)..remove('is_new');
     final code = '${row['course_code'] ?? ''}';
-    row['course_code'] = (normalizeCode ?? CourseUtils.normalize)(code);
-    row['semester_code'] = CourseUtils.cleanSemester(semesterCode);
+    row['course_code'] = (normalizeCode ?? normCourse)(code);
+    row['semester_code'] = normSemester(semesterCode);
     row['user_id'] = userId;
 
     // Keep the existing row id (same course, any spelling); new rows get a client id.

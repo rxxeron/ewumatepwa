@@ -1,99 +1,80 @@
-import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'dart:async';
+
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
-import 'core/config/supabase_config.dart';
-import 'core/router/app_router.dart';
-import 'core/services/cache_service.dart';
-import 'core/services/fcm_service.dart';
-import 'core/services/saved_password_cleanup.dart';
-import 'core/services/telemetry_service.dart';
-import 'firebase_options.dart';
-import 'core/providers/session_guardian.dart';
-import 'core/services/update_service.dart';
-import 'core/config/url_strategy_config.dart'
-    if (dart.library.html) 'core/config/url_strategy_config_web.dart';
-import 'core/theme/app_theme.dart';
-import 'core/repositories/auth_repository.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'core/config/supabase_config.dart';
 import 'core/data/data_providers.dart';
 import 'core/data/db/app_database.dart';
 import 'core/data/hive_import.dart';
+import 'core/providers/session_guardian.dart';
+import 'core/repositories/auth_repository.dart' hide authStateProvider;
+import 'core/router/app_router.dart';
+import 'core/services/app_update_service.dart';
+import 'core/services/cache_service.dart';
+import 'core/services/fcm_service.dart';
+import 'core/services/reminder_coordinator.dart';
+import 'core/services/saved_password_cleanup.dart';
+import 'core/services/telemetry_service.dart';
+import 'core/theme/app_theme.dart';
+import 'core/theme/ewu_theme_extension.dart';
+import 'core/theme/theme_mode.dart';
+import 'core/web/pwa_bridge.dart';
+import 'core/web/pwa_controller.dart';
+import 'features/auth/auth_providers.dart';
+import 'firebase_options.dart';
 
-Future<void> _bootloader(CacheService cache) async {
-  // 1. Cache Layer
-  try { 
-    await cache.init(); 
-  } catch (e) { 
-    if (kDebugMode) debugPrint('[Boot] Cache init error: $e'); 
-  }
-  
-  // 2. Firebase Layer (safe try/catch so unsupported web browsers never crash boot)
+String? globalFirebaseInitError;
+
+Future<void> _initFirebase() async {
   try {
     await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
-    if (!kIsWeb) {
-      FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
-    }
   } catch (e) {
+    globalFirebaseInitError = e.toString();
     if (kDebugMode) debugPrint('[Boot] Firebase init error: $e');
   }
+}
 
-  // 3. Supabase Layer
+Future<void> _initSupabase() async {
   try {
     await SupabaseConfig.initialize();
   } catch (e) {
     if (kDebugMode) debugPrint('[Boot] Supabase init error: $e');
   }
-
-  // 4. PostHog Telemetry & Error Tracking
-  await TelemetryService.init();
 }
 
 void main() async {
   configureUrlStrategy();
   WidgetsFlutterBinding.ensureInitialized();
-
-  // Protect against release-mode white screen if any widget error occurs
-  ErrorWidget.builder = (FlutterErrorDetails details) {
-    return Material(
-      color: const Color(0xFF071426),
-      child: SafeArea(
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24.0),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.refresh_rounded, color: Color(0xFF19D9F5), size: 48),
-                const SizedBox(height: 16),
-                const Text(
-                  'Starting EWUmate...',
-                  style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  kDebugMode ? details.exceptionAsString() : 'Connecting services, please wait...',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white70, fontSize: 13),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  };
-
-  // Sora is bundled (assets/fonts): no runtime font downloads.
+  // Sora and Inter are bundled (assets/fonts): nothing to download.
   GoogleFonts.config.allowRuntimeFetching = false;
 
   final cacheService = CacheService();
   final db = AppDatabase();
   AppDatabase.main = db;
-  await _bootloader(cacheService);
-  await removeSavedPortalPasswords();
+
+  // Independent boot steps run in parallel (was: Hive -> Firebase -> Supabase, one after another).
+  await Future.wait([
+    cacheService.init().catchError((Object e) {
+      if (kDebugMode) debugPrint('[Boot] Cache init error: $e');
+    }),
+    _initFirebase(),
+    _initSupabase(),
+    TelemetryService.init(),
+    ThemeModeController.load(),
+    removeSavedPortalPasswords(),
+  ]);
+
+  // FlutterFire requires the background handler to be registered before runApp.
+  if (!kIsWeb && Firebase.apps.isNotEmpty) {
+    FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
+  }
 
   String? userId;
   try {
@@ -103,7 +84,6 @@ void main() async {
 
   runApp(
     ProviderScope(
-      // Provide the initialized cache service instance synchronously to the remaining app
       overrides: [
         cacheServiceProvider.overrideWithValue(cacheService),
         appDatabaseProvider.overrideWithValue(db),
@@ -113,52 +93,97 @@ void main() async {
   );
 }
 
-class MyApp extends ConsumerWidget {
+class MyApp extends ConsumerStatefulWidget {
   const MyApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    // Initialize Session Guardian
-    ref.read(sessionGuardianProvider);
-    // Offline-first sync (local database <- server changes); rebuilt on sign-in/out.
-    ref.watch(syncCoordinatorProvider);
+  ConsumerState<MyApp> createState() => _MyAppState();
+}
 
-    // Initialize PWA / Service Worker update listener
-    if (kIsWeb) {
-      ref.read(updateListenerProvider);
-    }
-    
-    // Initialize FCM safely post-frame so widget build is never blocked
+class _MyAppState extends ConsumerState<MyApp> {
+  @override
+  void initState() {
+    super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      try {
-        ref.read(fcmServiceProvider).initialize().catchError((err) {
-          if (kDebugMode) debugPrint('FCM Init Error: $err');
-        });
-      } catch (e) {
-        if (kDebugMode) debugPrint('FCM post-frame init notice: $e');
+      ref.read(fcmServiceProvider).initialize().catchError((err) {
+        if (kDebugMode) debugPrint('FCM Init Error: $err');
+      });
+      if (!kIsWeb) {
+        AppUpdateService.checkForPlayStoreUpdate(db: ref.read(appDatabaseProvider));
       }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.read(sessionGuardianProvider);
+    // Keep the sync and reminder coordinators alive; rebuilt on sign-in / sign-out.
+    ref.watch(syncCoordinatorProvider);
+    ref.watch(reminderCoordinatorProvider);
+    ref.watch(serviceWorkerUpdateListenerProvider);
+
+    // Google sign-in comes back as a new page load: make sure the profile exists.
+    ref.listen(authStateProvider, (_, next) {
+      final user = next.value?.session?.user;
+      if (user == null) return;
+      ref.read(authRepositoryProvider).ensureProfileExists(user).catchError((Object e) {
+        if (kDebugMode) debugPrint('Ensure profile error: $e');
+      });
+      ref.read(fcmServiceProvider).syncToken();
     });
 
-    ref.listen(authStateProvider, (previous, next) {
-      final session = next.value?.session;
-      if (session != null) {
-        final user = session.user;
-        ref.read(authRepositoryProvider).ensureProfileExists(user).catchError((err) {
-          if (kDebugMode) debugPrint('Ensure profile error: $err');
-        });
-        ref.read(fcmServiceProvider).syncToken().catchError((err) {
-          if (kDebugMode) debugPrint('FCM Sync Error: $err');
-        });
-      }
-    });
-    
     final router = ref.watch(appRouterProvider);
 
     return MaterialApp.router(
       title: 'EWUmate',
-      theme: AppTheme.darkTheme,
+      theme: AppTheme.lightTheme,
+      darkTheme: AppTheme.darkTheme,
+      themeMode: ref.watch(themeModeProvider),
+      themeAnimationDuration: Duration.zero,
       routerConfig: router,
+      builder: (context, child) => _ThemedRoot(child: child!),
       debugShowCheckedModeBanner: false,
+    );
+  }
+}
+
+/// Keeps [EwuColors.current] (the palette for code without a context) in step
+/// with the theme, sets the status bar icons, and paints behind every page so
+/// the fade between two pages never shows black.
+class _ThemedRoot extends StatefulWidget {
+  final Widget child;
+  const _ThemedRoot({required this.child});
+
+  @override
+  State<_ThemedRoot> createState() => _ThemedRootState();
+}
+
+class _ThemedRootState extends State<_ThemedRoot> {
+  bool? _wasDark;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.ewuColors;
+    EwuColors.current = colors;
+    if (_wasDark != null && _wasDark != colors.isDark) {
+      // Widgets that read AppColors do not listen to the theme: build them again.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        void rebuild(Element e) {
+          e.markNeedsBuild();
+          e.visitChildren(rebuild);
+        }
+        (context as Element).visitChildren(rebuild);
+      });
+    }
+    _wasDark = colors.isDark;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: (colors.isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark).copyWith(
+        statusBarColor: Colors.transparent,
+        systemNavigationBarColor: colors.bg,
+        systemNavigationBarIconBrightness: colors.isDark ? Brightness.light : Brightness.dark,
+      ),
+      child: ColoredBox(color: colors.bg, child: widget.child),
     );
   }
 }

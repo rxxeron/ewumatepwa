@@ -32,3 +32,10 @@ class StudentIdFormatter extends TextInputFormatter {
     );
   }
 }
+
+/// What is wrong with a student ID (2025-2-50-009), or null when it is complete.
+String? studentIdError(String? id) {
+  final v = (id ?? '').trim();
+  if (v.isEmpty) return 'Enter your student ID';
+  return RegExp(r'^\d{4}-\d-\d{2}-\d{3}$').hasMatch(v) ? null : 'The ID needs all 10 digits';
+}

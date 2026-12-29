@@ -6,16 +6,17 @@ class AnimatedProgressRing extends StatelessWidget {
   final double progress; // 0.0 to 1.0
   final double size;
   final double strokeWidth;
-  final Color activeColor;
-  final Color backgroundColor;
+  /// The accent, unless given.
+  final Color? activeColor;
+  final Color? backgroundColor;
 
   const AnimatedProgressRing({
     super.key,
     required this.progress,
     this.size = 100,
     this.strokeWidth = 10,
-    this.activeColor = AppColors.primaryCyan,
-    this.backgroundColor = const Color(0xFF1E293B), // Slate800ish for track
+    this.activeColor,
+    this.backgroundColor,
   });
 
   @override
@@ -32,8 +33,8 @@ class AnimatedProgressRing extends StatelessWidget {
             painter: _ProgressRingPainter(
               progress: value,
               strokeWidth: strokeWidth,
-              activeColor: activeColor,
-              backgroundColor: backgroundColor,
+              activeColor: activeColor ?? AppColors.primaryCyan,
+              backgroundColor: backgroundColor ?? AppColors.surfaceElevated,
             ),
           );
         },
@@ -74,9 +75,7 @@ class _ProgressRingPainter extends CustomPainter {
       ..color = activeColor
       ..strokeWidth = strokeWidth
       ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      // Add a glow effect
-      ..maskFilter = const MaskFilter.blur(BlurStyle.solid, 3);
+      ..strokeCap = StrokeCap.round;
 
     final sweepAngle = 2 * pi * progress;
     canvas.drawArc(

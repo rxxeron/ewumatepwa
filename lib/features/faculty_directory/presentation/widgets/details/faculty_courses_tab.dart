@@ -1,210 +1,101 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
+
 import '../../../../../core/models/academic_state.dart';
 import '../../../../../core/models/course_section.dart';
 import '../../../../../core/repositories/faculty_repository.dart';
-import '../../../../../core/theme/app_colors.dart';
+import '../../../../../core/theme/ewu_theme_extension.dart';
+import '../../../../../core/theme/ewu_tokens.dart';
+import '../../../../../core/utils/error_utils.dart';
+import '../../../../../core/utils/normalize.dart';
+import '../../../../../core/widgets/ewu_campus.dart';
 import '../../../../../core/widgets/primitives/ewu_empty_state.dart';
+import '../../../../../core/widgets/primitives/ewu_surface_card.dart';
 
+/// What this teacher teaches this semester, with days, times and rooms.
 class FacultyCoursesTab extends ConsumerWidget {
   final String facultyShortName;
   final AsyncValue<AcademicState?> activeSemesterAsync;
+  const FacultyCoursesTab({super.key, required this.facultyShortName, required this.activeSemesterAsync});
 
-  const FacultyCoursesTab({
-    super.key,
-    required this.facultyShortName,
-    required this.activeSemesterAsync,
-  });
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (activeSemesterAsync.isLoading && !activeSemesterAsync.hasValue) return const EwuLoading();
+    final semester = activeSemesterAsync.value?.currentSemesterCode ?? termOn(DateTime.now());
+    return ref.watch(facultySectionsProvider(initials: facultyShortName, semesterCode: semester)).when(
+          loading: () => const EwuLoading(),
+          error: (e, _) => FacultyTabMessage(
+            icon: Icons.cloud_off_rounded,
+            title: 'Could not load the courses',
+            text: AuthErrorUtils.getFriendlyMessage(e),
+          ),
+          data: (sections) => sections.isEmpty
+              ? FacultyTabMessage(
+                  icon: Icons.event_available_outlined,
+                  title: 'No classes in ${semesterLabel(semester)}',
+                  text: 'We have no class with these initials.',
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(EwuSpace.lg, EwuSpace.md, EwuSpace.lg, EwuSpace.xl),
+                  itemCount: sections.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: EwuSpace.sm),
+                  itemBuilder: (_, i) => FacultySectionCard(sections[i]),
+                ),
+        );
+  }
+}
 
-  Widget _buildClassScheduleCard(CourseSection section) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: const Color(0xFF0D2342),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppColors.primaryCyan.withValues(alpha: 0.12)),
-      ),
+class FacultySectionCard extends StatelessWidget {
+  final CourseSection section;
+  const FacultySectionCard(this.section, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.ewuColors;
+    // Two days at the same time and room are one line: "Mon, Wed 8:30 to 10:00".
+    final lines = <(String, String), List<String>>{};
+    for (final s in section.sessions) {
+      final time = [s.startTime, s.endTime].where((t) => t.isNotEmpty).join(' to ');
+      lines.putIfAbsent((time, s.room), () => []).add(s.day);
+    }
+    return EwuSurfaceCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: AppColors.primaryCyan.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: AppColors.primaryCyan.withValues(alpha: 0.28)),
-                    ),
-                    child: Text(
-                      section.code,
-                      style: GoogleFonts.sora(
-                        color: AppColors.primaryCyan,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.05),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      'SEC: ${section.section}',
-                      style: GoogleFonts.sora(
-                        color: Colors.white70,
-                        fontWeight: FontWeight.w600,
-                        fontSize: 11,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              Text(
-                'CR: ${section.credits}',
-                style: GoogleFonts.sora(
-                  color: Colors.white38,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            section.courseName,
-            style: GoogleFonts.sora(
-              color: Colors.white,
-              fontWeight: FontWeight.w700,
-              fontSize: 14,
-            ),
-          ),
-          const SizedBox(height: 12),
-          const Divider(color: Colors.white10, height: 1),
-          const SizedBox(height: 12),
-
-          // Class sessions list
-          ...section.sessions.map((session) {
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 6.0),
+          Text(section.courseName.isEmpty ? section.code : section.courseName,
+              style: EwuText.body(c.textPrimary, weight: FontWeight.w600).copyWith(height: 1.3)),
+          Text('${section.code}, section ${section.section}', style: EwuText.label(c.textSecondary, weight: FontWeight.w400)),
+          if (lines.isNotEmpty) ...[
+            const SizedBox(height: EwuSpace.sm),
+            Divider(height: 1, color: c.borderSubtle),
+          ],
+          for (final e in lines.entries)
+            Padding(
+              padding: const EdgeInsets.only(top: EwuSpace.sm),
               child: Row(
                 children: [
-                  Container(
-                    width: 75,
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF8B5CF6).withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Text(
-                      session.day,
-                      style: GoogleFonts.sora(
-                        color: const Color(0xFFA78BFA),
-                        fontWeight: FontWeight.w700,
-                        fontSize: 10,
-                      ),
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  const Icon(Icons.access_time_rounded, color: Colors.white38, size: 14),
-                  const SizedBox(width: 6),
-                  Text(
-                    '${session.startTime} - ${session.endTime}',
-                    style: GoogleFonts.sora(
-                      color: Colors.white70,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  const Spacer(),
-                  const Icon(Icons.room_rounded, color: Colors.white38, size: 14),
-                  const SizedBox(width: 4),
-                  Text(
-                    session.room,
-                    style: GoogleFonts.sora(
-                      color: Colors.white70,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
+                  Expanded(child: Text('${e.value.join(', ')} ${e.key.$1}'.trim(), style: EwuText.body(c.textPrimary))),
+                  const SizedBox(width: EwuSpace.sm),
+                  Text(e.key.$2, style: EwuText.label(c.textSecondary, weight: FontWeight.w400)),
                 ],
               ),
-            );
-          }),
+            ),
         ],
       ),
     );
   }
+}
+
+/// A tab with nothing to list.
+class FacultyTabMessage extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String text;
+  const FacultyTabMessage({super.key, required this.icon, required this.title, required this.text});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return activeSemesterAsync.when(
-      data: (state) {
-        if (state == null) {
-          return Center(
-            child: Text(
-              'Active semester not loaded.',
-              style: GoogleFonts.sora(color: Colors.grey),
-            ),
-          );
-        }
-
-        final semesterCode = state.currentSemesterCode;
-        final scheduleAsync = ref.watch(facultySectionsProvider(
-          initials: facultyShortName,
-          semesterCode: semesterCode,
-        ));
-
-        return scheduleAsync.when(
-          data: (sections) {
-            if (sections.isEmpty) {
-              return const Center(
-                child: EwuEmptyState(
-                  icon: Icons.free_breakfast_rounded,
-                  title: 'No Classes Scheduled',
-                  subtitle: 'This faculty member does not have any classes on schedule for this semester.',
-                ),
-              );
-            }
-
-            return ListView.builder(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-              itemCount: sections.length,
-              itemBuilder: (context, index) {
-                final section = sections[index];
-                return _buildClassScheduleCard(section);
-              },
-            );
-          },
-          loading: () => const Center(
-            child: CircularProgressIndicator(color: AppColors.primaryCyan),
-          ),
-          error: (err, stack) => Center(
-            child: Text(
-              'Error loading schedule: $err',
-              style: GoogleFonts.sora(color: AppColors.error),
-            ),
-          ),
-        );
-      },
-      loading: () => const Center(
-        child: CircularProgressIndicator(color: AppColors.primaryCyan),
-      ),
-      error: (err, stack) => Center(
-        child: Text(
-          'Error: $err',
-          style: GoogleFonts.sora(color: AppColors.error),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => ListView(
+        padding: const EdgeInsets.fromLTRB(EwuSpace.lg, 40, EwuSpace.lg, EwuSpace.xl),
+        children: [EwuEmptyState(icon: icon, title: title, subtitle: text)],
+      );
 }

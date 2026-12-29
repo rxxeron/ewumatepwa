@@ -1,22 +1,20 @@
-import 'dart:math' as math;
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
-import 'screenshot_guard_stub.dart'
-    if (dart.library.js_interop) 'screenshot_guard_web.dart';
+import 'screenshot_guard_stub.dart' if (dart.library.js_interop) 'screenshot_guard_web.dart';
 
-/// Wraps sensitive screens with anti-screenshot, anti-print, context-menu lock,
-/// blur-on-unfocus privacy shield, and a subtle diagonal watermark.
+/// Protects sensitive screens on Android using FLAG_SECURE via
+/// `com.rxxeron.ewumate/screen_protection`, plus app-switcher privacy blur
+/// and disabled text selection when [enabled] is true.
 class ScreenshotGuard extends StatefulWidget {
   const ScreenshotGuard({
     super.key,
     required this.child,
-    this.watermarkText = 'EWUMate Protected',
     this.enabled = true,
   });
 
   final Widget child;
-  final String watermarkText;
   final bool enabled;
 
   @override
@@ -25,42 +23,45 @@ class ScreenshotGuard extends StatefulWidget {
 
 class _ScreenshotGuardState extends State<ScreenshotGuard>
     with WidgetsBindingObserver {
-  late final ScreenshotGuardPlatform _platform;
+  static const _channel = MethodChannel('com.rxxeron.ewumate/screen_protection');
   bool _shieldActive = false;
+  bool _attached = false;
+  late final ScreenshotGuardPlatform _browser = ScreenshotGuardPlatform(
+    onPrivacyTriggered: () => _shield(widget.enabled),
+    onFocusRestored: () => _shield(false),
+  );
+
+  void _shield(bool on) {
+    if (mounted && _shieldActive != on) setState(() => _shieldActive = on);
+  }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _platform = ScreenshotGuardPlatform(
-      onPrivacyTriggered: () {
-        if (mounted && widget.enabled && !_shieldActive) {
-          setState(() => _shieldActive = true);
-        }
-      },
-      onFocusRestored: () {
-        if (mounted && _shieldActive) {
-          setState(() => _shieldActive = false);
-        }
-      },
-    );
-    if (widget.enabled) {
-      _platform.attach();
-    }
+    _setNativeSecure(widget.enabled);
   }
 
   @override
   void didUpdateWidget(covariant ScreenshotGuard oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.enabled != widget.enabled) {
-      if (widget.enabled) {
-        _platform.attach();
-      } else {
-        _platform.detach();
-        if (_shieldActive) {
-          setState(() => _shieldActive = false);
-        }
+      _setNativeSecure(widget.enabled);
+      if (!widget.enabled && _shieldActive) {
+        setState(() => _shieldActive = false);
       }
+    }
+  }
+
+  Future<void> _setNativeSecure(bool enable) async {
+    if (enable != _attached) {
+      _attached = enable;
+      enable ? _browser.attach() : _browser.detach();
+    }
+    try {
+      await _channel.invokeMethod(enable ? 'enableSecure' : 'disableSecure');
+    } catch (_) {
+      // Ignore on platforms without the native handler
     }
   }
 
@@ -78,7 +79,7 @@ class _ScreenshotGuardState extends State<ScreenshotGuard>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _platform.detach();
+    _setNativeSecure(false);
     super.dispose();
   }
 
@@ -93,9 +94,6 @@ class _ScreenshotGuardState extends State<ScreenshotGuard>
         fit: StackFit.expand,
         children: [
           widget.child,
-          IgnorePointer(
-            child: _DiagonalWatermark(text: widget.watermarkText),
-          ),
           if (_shieldActive)
             Positioned.fill(
               child: GestureDetector(
@@ -121,6 +119,7 @@ class _ScreenshotGuardState extends State<ScreenshotGuard>
                             color: Colors.white,
                             fontSize: 20,
                             fontWeight: FontWeight.bold,
+                            decoration: TextDecoration.none,
                           ),
                         ),
                         const SizedBox(height: 8),
@@ -130,6 +129,7 @@ class _ScreenshotGuardState extends State<ScreenshotGuard>
                           style: TextStyle(
                             color: Colors.white.withValues(alpha: 0.75),
                             fontSize: 13,
+                            decoration: TextDecoration.none,
                           ),
                         ),
                       ],
@@ -140,56 +140,6 @@ class _ScreenshotGuardState extends State<ScreenshotGuard>
             ),
         ],
       ),
-    );
-  }
-}
-
-class _DiagonalWatermark extends StatelessWidget {
-  const _DiagonalWatermark({required this.text});
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final cols = (constraints.maxWidth / 220).ceil().clamp(2, 6);
-        final rows = (constraints.maxHeight / 140).ceil().clamp(3, 10);
-        return ClipRect(
-          child: OverflowBox(
-            maxWidth: constraints.maxWidth * 1.4,
-            maxHeight: constraints.maxHeight * 1.4,
-            child: Transform.rotate(
-              angle: -math.pi / 7,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: List.generate(
-                  rows,
-                  (_) => Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                    children: List.generate(
-                      cols,
-                      (_) => Text(
-                        text,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 1.1,
-                          decoration: TextDecoration.none,
-                          color: Theme.of(context)
-                              .colorScheme
-                              .onSurface
-                              .withValues(alpha: 0.055),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-      },
     );
   }
 }

@@ -1,16 +1,19 @@
+import 'package:ewumate/features/academics/academics_screen.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../core/theme/ewu_theme_extension.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/data/data_providers.dart';
 import '../../core/data/sync/sync_engine.dart';
 import '../../core/models/profile.dart';
-import '../../core/widgets/sky_animation.dart';
 import '../../core/widgets/animated_startup_cover.dart';
 import '../../core/services/tutorial_service.dart';
 import 'auth_providers.dart';
 import '../../core/repositories/auth_repository.dart' hide authStateProvider;
 import '../../core/services/cache_service.dart';
+import '../onboarding/onboarding_routes.dart';
+import '../../core/widgets/screen_lock_gate.dart';
 
 /// Launch gate. Routes from LOCAL data on the first frame when it exists; only a
 /// brand-new device (or the first sign-in) waits for the first download.
@@ -50,9 +53,9 @@ class _CheckAuthScreenState extends ConsumerState<CheckAuthScreen> {
 
   String _routeFor(Profile p) {
     if (p.onboardingStatus == 'pending' || p.onboardingStatus == 'registered' || p.programCode == null) {
-      return '/onboarding/profile-setup';
+      return OnboardingRoutes.step(OnboardingStepId.profile);
     }
-    if (p.onboardingStatus == 'course_history') return '/onboarding/course-history';
+    if (p.onboardingStatus == 'course_history') return OnboardingRoutes.step(OnboardingStepId.courses);
     return ''; // complete -> grade blocker / dashboard
   }
 
@@ -79,7 +82,7 @@ class _CheckAuthScreenState extends ConsumerState<CheckAuthScreen> {
         }
       } else if (ready) {
         // Downloaded, and the server has no profile for this account: new user.
-        _go('/onboarding/program');
+        _go(OnboardingRoutes.step(OnboardingStepId.program));
         body = const CircularProgressBinding(text: 'Setting up your profile...');
       } else {
         final engine = ref.watch(syncEngineProvider);
@@ -96,14 +99,7 @@ class _CheckAuthScreenState extends ConsumerState<CheckAuthScreen> {
       }
     }
 
-    return Scaffold(
-      body: Stack(
-        children: [
-          const Positioned.fill(child: SkyAnimationWidget()),
-          Center(child: body),
-        ],
-      ),
-    );
+    return Scaffold(body: Center(child: body));
   }
 }
 
@@ -121,10 +117,10 @@ class _GradeBlockerWrapper extends ConsumerWidget {
     return gradeCheckAsync.when(
       data: (requiresGrade) {
         if (requiresGrade) {
-          onNavigate('/results/grade-entry');
+          onNavigate(AcademicsRoutes.gradeEntry);
         } else {
           // Check if welcome tour needs to be shown
-          _checkWelcomeTourAndNavigate();
+          _checkWelcomeTourAndNavigate(ref);
         }
         return const CircularProgressBinding(text: 'Preparing Dashboard...');
       },
@@ -136,10 +132,12 @@ class _GradeBlockerWrapper extends ConsumerWidget {
     );
   }
 
-  Future<void> _checkWelcomeTourAndNavigate() async {
+  Future<void> _checkWelcomeTourAndNavigate(WidgetRef ref) async {
+    // A locked tour could never be finished, so go to the dashboard instead.
+    final tourLocked = ref.read(screenLockMessageProvider(OnboardingStepId.tour.lockPath)) != null;
     final hasSeenTour = await TutorialService().hasCompletedWelcomeTour();
-    if (!hasSeenTour) {
-      onNavigate('/onboarding/welcome-tour');
+    if (!hasSeenTour && !tourLocked) {
+      onNavigate(OnboardingRoutes.tour);
     } else {
       onNavigate('/dashboard');
     }
@@ -158,22 +156,22 @@ class _ErrorView extends ConsumerWidget {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          const Icon(Icons.cloud_off, color: Colors.white, size: 64),
+          Icon(Icons.cloud_off, color: context.ewuColors.textPrimary, size: 64),
           const SizedBox(height: 16),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 32),
             child: Text(
               message,
               textAlign: TextAlign.center,
-              style: const TextStyle(color: Colors.white, fontSize: 16),
+              style: TextStyle(color: context.ewuColors.textPrimary, fontSize: 16),
             ),
           ),
           const SizedBox(height: 32),
           ElevatedButton(
             onPressed: onRetry,
             style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.white,
-              foregroundColor: Colors.blue.shade900,
+              backgroundColor: context.ewuColors.textPrimary,
+              foregroundColor: context.ewuColors.info,
               minimumSize: const Size(200, 50),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
             ),
@@ -191,7 +189,7 @@ class _ErrorView extends ConsumerWidget {
                     TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
                     TextButton(
                       onPressed: () => Navigator.pop(context, true), 
-                      child: const Text('Clear', style: TextStyle(color: Colors.red)),
+                      child: Text('Clear', style: TextStyle(color: context.ewuColors.error)),
                     ),
                   ],
                 ),
@@ -209,8 +207,8 @@ class _ErrorView extends ConsumerWidget {
               }
             },
             style: OutlinedButton.styleFrom(
-              foregroundColor: Colors.white,
-              side: const BorderSide(color: Colors.white),
+              foregroundColor: context.ewuColors.textPrimary,
+              side: BorderSide(color: context.ewuColors.textPrimary),
               minimumSize: const Size(200, 50),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
             ),
@@ -228,7 +226,7 @@ class _ErrorView extends ConsumerWidget {
                     TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
                     TextButton(
                       onPressed: () => Navigator.pop(context, true), 
-                      child: const Text('Logout', style: TextStyle(color: Colors.red)),
+                      child: Text('Logout', style: TextStyle(color: context.ewuColors.error)),
                     ),
                   ],
                 ),
@@ -239,7 +237,7 @@ class _ErrorView extends ConsumerWidget {
               }
             },
             style: TextButton.styleFrom(
-              foregroundColor: Colors.white70,
+              foregroundColor: context.ewuColors.textSecondary,
             ),
             child: const Text('Logout and Reset'),
           ),

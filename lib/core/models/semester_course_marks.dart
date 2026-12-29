@@ -119,4 +119,11 @@ abstract class SemesterCourseMarks with _$SemesterCourseMarks {
     
     return total;
   }
+
+  /// Marks earned out of the marks given so far, 0 to 100; null before any.
+  double? get percentSoFar =>
+      totalEvaluated > 0 ? (totalObtained / totalEvaluated * 100).clamp(0.0, 100.0) : null;
+
+  /// Below the pass mark on what has been marked so far.
+  bool get needsWork => (percentSoFar ?? 100) < 60;
 }

@@ -1,17 +1,26 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:url_launcher/url_launcher.dart';
+
+import '../../../core/theme/ewu_theme_extension.dart';
+import '../../../core/theme/ewu_tokens.dart';
+import '../../../core/utils/error_utils.dart';
+import '../../../core/widgets/ewu_campus.dart';
 import '../../../core/widgets/ewumate_app_bar.dart';
 import '../../../core/widgets/glass_kit.dart';
+import '../../../core/widgets/primitives/ewu_course_code.dart';
+import '../../../core/widgets/primitives/ewu_empty_state.dart';
+import '../../../core/widgets/primitives/ewu_group.dart';
+import '../../../core/widgets/primitives/ewu_pill_button.dart';
+import '../../../core/widgets/primitives/ewu_search_field.dart';
+import '../../../core/widgets/primitives/ewu_upload.dart';
+import '../data/material_kinds.dart';
 import '../data/models/study_material.dart';
 import '../data/repositories/study_vault_repository.dart';
 import 'providers/study_vault_providers.dart';
-import 'widgets/delete_material_sheet.dart';
-import 'widgets/my_study_material_card.dart';
-import '../data/material_kinds.dart';
+import 'study_vault_screen.dart' show openMaterial;
 
+/// The files this student shared, and where each one stands.
 class MyStudyMaterialsScreen extends ConsumerStatefulWidget {
   const MyStudyMaterialsScreen({super.key});
 
@@ -20,352 +29,214 @@ class MyStudyMaterialsScreen extends ConsumerStatefulWidget {
 }
 
 class _MyStudyMaterialsScreenState extends ConsumerState<MyStudyMaterialsScreen> {
-  final TextEditingController _searchController = TextEditingController();
-  String _searchQuery = '';
-  String _selectedDepartment = 'All';
-  bool _isSubmitting = false;
+  final _search = TextEditingController();
+  String? _removing;
 
   @override
   void dispose() {
-    _searchController.dispose();
+    _search.dispose();
     super.dispose();
   }
 
-  Future<void> _showDeleteConfirmationBottomSheet(StudyMaterial item) async {
-    final confirmed = await DeleteMaterialSheet.show(
-      context,
-      item: item,
-      formattedSize: MyStudyMaterialCard.formatFileSize(item.fileSizeBytes),
-      formattedDate: MyStudyMaterialCard.formatDate(item.createdAt),
-      fileTypeBadge: MyStudyMaterialCard.buildFileTypeBadge(item.fileName, fileType: item.fileType),
+  Future<void> _remove(StudyMaterial item) async {
+    // A file nobody has seen yet goes at once; for a shared one we are asked first.
+    final waiting = item.status == 'pending';
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Remove this file?'),
+        content: Text('${item.fileName}\n\n'
+            '${waiting ? 'You cannot undo this.' : 'Other students use it, so we look at your request first.'}'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Keep it')),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(waiting ? 'Remove' : 'Ask to remove', style: EwuText.label(context.ewuColors.error)),
+          ),
+        ],
+      ),
     );
-
-    if (confirmed != true || !mounted) return;
-
-    setState(() => _isSubmitting = true);
-
+    if (yes != true || !mounted) return;
+    setState(() => _removing = item.id);
+    String said;
     try {
-      final repository = ref.read(studyVaultRepositoryProvider);
-      await repository.deleteOrRequestRemoval(item);
-      if (!mounted) return;
-
-      // Refresh providers
-      ref.invalidate(myStudyMaterialsProvider);
-      ref.invalidate(studyMaterialsProvider);
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              item.status == 'pending'
-                  ? 'Material removed successfully.'
-                  : 'Removal request submitted for administrator review.',
-            ),
-            backgroundColor: const Color(0xFF10B981),
-          ),
-        );
-      }
+      await ref.read(studyVaultRepositoryProvider).deleteOrRequestRemoval(item);
+      said = waiting ? 'File removed' : 'Request sent';
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Action failed: $e'),
-            backgroundColor: const Color(0xFFEF4444),
-          ),
-        );
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _isSubmitting = false);
-      }
+      said = AuthErrorUtils.getFriendlyMessage(e);
     }
-  }
-
-  Future<void> _openFile(StudyMaterial item) async {
-    final url = Uri.parse('https://drive.google.com/file/d/${item.driveFileId}/view?usp=drivesdk');
-    try {
-      await launchUrl(url, mode: LaunchMode.platformDefault);
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to open document: $e'),
-            backgroundColor: const Color(0xFFEF4444),
-          ),
-        );
-      }
-    }
-  }
-
-  List<StudyMaterial> _filterMaterials(List<StudyMaterial> materials) {
-    return materials.where((item) {
-      // Department filter
-      if (_selectedDepartment != 'All') {
-        if (courseSubject(item.courseCode) != _selectedDepartment) return false;
-      }
-
-      // Search query filter
-      if (_searchQuery.isNotEmpty) {
-        final q = _searchQuery.toLowerCase();
-        final matchesName = item.fileName.toLowerCase().contains(q);
-        final matchesCode = (item.courseCode ?? '').toLowerCase().contains(q);
-        final matchesFaculty = (item.facultyInitial ?? '').toLowerCase().contains(q);
-        final matchesType = (item.fileType ?? '').toLowerCase().contains(q);
-
-        if (!matchesName && !matchesCode && !matchesFaculty && !matchesType) {
-          return false;
-        }
-      }
-
-      return true;
-    }).toList();
+    if (!mounted) return;
+    setState(() => _removing = null);
+    ref.invalidate(myStudyMaterialsProvider);
+    ref.invalidate(mySharedCountProvider);
+    ref.invalidate(studyMaterialsProvider);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(said)));
   }
 
   @override
   Widget build(BuildContext context) {
-    final myMaterialsAsync = ref.watch(myStudyMaterialsProvider);
-    final departments = courseSubjects((myMaterialsAsync.value ?? const []).map((m) => m.courseCode));
-
+    final c = context.ewuColors;
     return FullGradientScaffold(
-      appBar: const EWUmateAppBar(
-        title: 'My Uploaded Materials',
-        showBack: true,
-      ),
-      body: Stack(
-        children: [
-          Column(
-            children: [
-              // Glowing Navy Search Bar
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                child: Container(
-                  height: 48,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF071426),
-                    borderRadius: BorderRadius.circular(24),
-                    border: Border.all(
-                      color: const Color(0x3319D9F5),
-                      width: 1,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.2),
-                        blurRadius: 8,
-                        offset: const Offset(0, 3),
-                      ),
-                    ],
-                  ),
-                  child: TextField(
-                    controller: _searchController,
-                    style: const TextStyle(color: Colors.white, fontSize: 13.5),
-                    decoration: InputDecoration(
-                      hintText: 'Search by course, title, or type...',
-                      hintStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
-                      prefixIcon: const Icon(
-                        Icons.search_rounded,
-                        color: Color(0xFF19D9F5),
-                        size: 20,
-                      ),
-                      suffixIcon: _searchController.text.isNotEmpty
-                          ? IconButton(
-                              icon: const Icon(Icons.clear_rounded, color: Colors.white54, size: 18),
-                              onPressed: () {
-                                _searchController.clear();
-                                setState(() => _searchQuery = '');
-                              },
-                            )
-                          : const Icon(
-                              Icons.tune_rounded,
-                              color: Color(0xFF64748B),
-                              size: 18,
-                            ),
-                      border: InputBorder.none,
-                      contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                    onChanged: (val) {
-                      setState(() => _searchQuery = val.trim());
-                    },
-                  ),
-                ),
-              ),
-
-              // Department Filter Horizontal Pills
-              SizedBox(
-                height: 44,
-                child: ListView.separated(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                  scrollDirection: Axis.horizontal,
-                  itemCount: departments.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 8),
-                  itemBuilder: (context, index) {
-                    final dept = departments[index];
-                    final isSelected = dept == _selectedDepartment;
-                    return GestureDetector(
-                      onTap: () {
-                        setState(() => _selectedDepartment = dept);
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: isSelected
-                              ? const Color(0xFF19D9F5)
-                              : Colors.white.withValues(alpha: 0.05),
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(
-                            color: isSelected
-                                ? const Color(0xFF19D9F5)
-                                : Colors.white.withValues(alpha: 0.1),
-                            width: 1,
-                          ),
-                          boxShadow: isSelected
-                              ? [
-                                  BoxShadow(
-                                    color: const Color(0xFF19D9F5).withValues(alpha: 0.3),
-                                    blurRadius: 8,
-                                    offset: const Offset(0, 2),
-                                  ),
-                                ]
-                              : null,
+      appBar: const EWUmateAppBar(title: 'My files', showBack: true),
+      body: SafeArea(
+        top: false,
+        child: Column(
+          children: [
+            Expanded(
+              child: EwuRefresh(
+                onRefresh: () async {
+                  ref.invalidate(myStudyMaterialsProvider);
+                  ref.invalidate(mySharedCountProvider);
+                },
+                child: ref.watch(myStudyMaterialsProvider).when(
+                      loading: () => const EwuLoading(),
+                      error: (e, _) => _list([
+                        EwuEmptyState(
+                          icon: Icons.cloud_off_rounded,
+                          title: 'Could not load your files',
+                          subtitle: AuthErrorUtils.getFriendlyMessage(e),
+                          actionLabel: 'Try again',
+                          onAction: () => ref.invalidate(myStudyMaterialsProvider),
                         ),
-                        alignment: Alignment.center,
-                        child: Text(
-                          dept,
-                          style: TextStyle(
-                            color: isSelected ? const Color(0xFF071426) : const Color(0xFF94A3B8),
-                            fontSize: 12,
-                            fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-
-              // List of Uploaded Materials
-              Expanded(
-                child: myMaterialsAsync.when(
-                  data: (materials) {
-                    final filtered = _filterMaterials(materials);
-
-                    if (materials.isEmpty) {
-                      return const Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(Icons.cloud_off_rounded, size: 56, color: Colors.white24),
-                            SizedBox(height: 16),
-                            Text(
-                              'You haven\'t uploaded any materials yet.',
-                              style: TextStyle(color: Color(0xFF94A3B8), fontSize: 15),
+                      ]),
+                      data: (all) {
+                        if (all.isEmpty) {
+                          return _list(const [
+                            SizedBox(height: 40),
+                            EwuEmptyState(
+                              icon: Icons.folder_open_rounded,
+                              title: 'No files yet',
+                              subtitle: 'Share your notes or old questions and help the next student.',
                             ),
+                          ]);
+                        }
+                        final q = _search.text.trim().toLowerCase();
+                        final shown = [
+                          for (final m in all)
+                            if (q.isEmpty ||
+                                [m.fileName, m.courseCode, m.facultyInitial, m.fileType]
+                                    .any((s) => (s ?? '').toLowerCase().contains(q)))
+                              m,
+                        ];
+                        final listed = all.where((m) => m.status == 'approved').length;
+                        // The list stops at 100, so the total comes from the server.
+                        final total = ref.watch(mySharedCountProvider).value ?? listed;
+                        final shared = total > listed ? total : listed;
+                        return _list([
+                          Text('$shared ${shared == 1 ? 'file' : 'files'} shared', style: EwuText.display(c.textPrimary)),
+                          const SizedBox(height: EwuSpace.xxs),
+                          Text(
+                            shared == 0 ? 'We check each file before others see it.' : 'Thank you for helping other students.',
+                            style: EwuText.body(c.textSecondary),
+                          ),
+                          const SizedBox(height: EwuSpace.md),
+                          if (shared > listed) ...[
+                            Text('Your newest ${all.length} are below.',
+                                style: EwuText.label(c.textSecondary, weight: FontWeight.w400)),
+                            const SizedBox(height: EwuSpace.sm),
                           ],
-                        ),
-                      );
-                    }
-
-                    if (filtered.isEmpty) {
-                      return const Center(
-                        child: Text(
-                          'No materials matched your filter.',
-                          style: TextStyle(color: Color(0xFF94A3B8), fontSize: 14),
-                        ),
-                      );
-                    }
-
-                    return RefreshIndicator(
-                      color: const Color(0xFF19D9F5),
-                      backgroundColor: const Color(0xFF071426),
-                      onRefresh: () async {
-                        ref.invalidate(myStudyMaterialsProvider);
+                          if (all.length > 8) ...[
+                            EwuSearchField(
+                                controller: _search, hint: 'Course, faculty or title', onChanged: (_) => setState(() {})),
+                            const SizedBox(height: EwuSpace.sm),
+                          ],
+                          if (shown.isEmpty)
+                            const EwuEmptyState(
+                                icon: Icons.search_off_rounded, title: 'Nothing found', subtitle: 'Try fewer letters.')
+                          else
+                            EwuGroup(children: [
+                              for (final m in shown)
+                                MyFileRow(
+                                  m,
+                                  busy: _removing == m.id,
+                                  onOpen: () => openMaterial(context, m),
+                                  onRemove: m.status == 'removal_requested' ? null : () => _remove(m),
+                                ),
+                            ]),
+                        ]);
                       },
-                      child: ListView.builder(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-                        itemCount: filtered.length,
-                        itemBuilder: (context, index) {
-                          final item = filtered[index];
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 12.0),
-                            child: MyStudyMaterialCard(
-                              item: item,
-                              onOpen: () => _openFile(item),
-                              onDelete: () => _showDeleteConfirmationBottomSheet(item),
-                            ),
-                          );
-                        },
-                      ),
-                    );
-                  },
-                  loading: () => const Center(
-                    child: CircularProgressIndicator(color: Color(0xFF19D9F5)),
-                  ),
-                  error: (error, stack) => Center(
-                    child: Text(
-                      'Error: $error',
-                      style: const TextStyle(color: Color(0xFFEF4444)),
                     ),
-                  ),
-                ),
               ),
-            ],
-          ),
-
-          // Bottom Floating "+ Upload Material" Button
-          Positioned(
-            left: 20,
-            right: 20,
-            bottom: 24,
-            child: GestureDetector(
-              onTap: () {
-                context.push('/services/study-vault/upload');
-              },
-              child: Container(
-                height: 52,
-                decoration: BoxDecoration(
-                  color: const Color(0xFF19D9F5),
-                  borderRadius: BorderRadius.circular(26),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF19D9F5).withValues(alpha: 0.45),
-                      blurRadius: 18,
-                      offset: const Offset(0, 6),
-                    ),
-                  ],
-                ),
-                child: const Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      Icons.add_rounded,
-                      color: Color(0xFF071426),
-                      size: 22,
-                    ),
-                    SizedBox(width: 8),
-                    Text(
-                      'Upload Material',
-                      style: TextStyle(
-                        fontFamily: 'Sora',
-                        color: Color(0xFF071426),
-                        fontWeight: FontWeight.bold,
-                        fontSize: 15,
-                        letterSpacing: -0.2,
-                      ),
-                    ),
-                  ],
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(EwuSpace.lg, EwuSpace.xs, EwuSpace.lg, EwuSpace.md),
+              child: SizedBox(
+                width: double.infinity,
+                child: EwuPillButton(
+                  label: 'Share a file',
+                  height: 52,
+                  onPressed: () => context.push('/services/study-vault/upload'),
                 ),
               ),
             ),
-          ),
+          ],
+        ),
+      ),
+    );
+  }
 
-          // Submitting Overlay
-          if (_isSubmitting)
-            Container(
-              color: Colors.black54,
-              child: const Center(
-                child: CircularProgressIndicator(color: Color(0xFF19D9F5)),
+  Widget _list(List<Widget> children) => ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(EwuSpace.lg, EwuSpace.xs, EwuSpace.lg, EwuSpace.xl),
+        children: children,
+      );
+}
+
+class MyFileRow extends StatelessWidget {
+  final StudyMaterial item;
+  final bool busy;
+  final VoidCallback onOpen;
+  final VoidCallback? onRemove;
+  const MyFileRow(this.item, {super.key, required this.onOpen, required this.onRemove, this.busy = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.ewuColors;
+    final (state, color) = switch (item.status) {
+      'approved' => (null, c.success),
+      'rejected' => ('Not accepted', c.error),
+      'removal_requested' => ('Being removed', c.textSecondary),
+      _ => ('In review, usually within a day', c.warning),
+    };
+    return InkWell(
+      onTap: onOpen,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
+        child: Row(
+          children: [
+            EwuCourseCode(item.courseCode ?? ''),
+            const SizedBox(width: EwuSpace.sm),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(item.fileName,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: EwuText.body(c.textPrimary, weight: FontWeight.w600).copyWith(height: 1.3)),
+                  Text('${materialKindName(item.fileType)}, ${fileSize(item.fileSizeBytes)}',
+                      style: EwuText.label(c.textSecondary, weight: FontWeight.w400)),
+                  if (state != null) Text(state, style: EwuText.label(color, weight: FontWeight.w500)),
+                ],
               ),
             ),
-        ],
+            if (busy)
+              const Padding(
+                padding: EdgeInsets.all(14),
+                child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+              )
+            else
+              PopupMenuButton<VoidCallback>(
+                tooltip: 'More for ${item.fileName}',
+                icon: Icon(Icons.more_vert_rounded, color: c.textSecondary, size: 20),
+                onSelected: (run) => run(),
+                itemBuilder: (_) => [
+                  PopupMenuItem(value: onOpen, child: const Text('Open')),
+                  if (onRemove != null) PopupMenuItem(value: onRemove, child: const Text('Remove')),
+                ],
+              ),
+          ],
+        ),
       ),
     );
   }

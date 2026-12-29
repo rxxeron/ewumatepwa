@@ -1,48 +1,44 @@
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
-import 'package:google_fonts/google_fonts.dart';
+import '../../../core/theme/ewu_theme_extension.dart';
 import '../../../core/constants/onboarding_steps.dart';
 import '../../../core/services/tutorial_service.dart';
 import '../../../core/widgets/onboarding_overlay.dart';
+import '../../../core/theme/ewu_tokens.dart';
+import '../../../core/widgets/animated_progress_ring.dart';
+import '../../../core/widgets/primitives/ewu_pill_button.dart';
+import '../../../core/widgets/primitives/ewu_surface_card.dart';
+import '../../../core/widgets/ewu_campus.dart';
 
 /// Full-screen premium Welcome Tour shown once after first login.
 /// Introduces every major feature of EWUmate before the user lands on the dashboard.
 class WelcomeTourScreen extends StatefulWidget {
-  const WelcomeTourScreen({super.key});
+  /// True as a step of the onboarding stepper, which owns the background.
+  final bool embedded;
+
+  /// Called once the tour is finished or skipped (after it is marked seen).
+  final VoidCallback onDone;
+  const WelcomeTourScreen({super.key, required this.onDone, this.embedded = false});
 
   @override
   State<WelcomeTourScreen> createState() => _WelcomeTourScreenState();
 }
 
-class _WelcomeTourScreenState extends State<WelcomeTourScreen>
-    with SingleTickerProviderStateMixin {
+class _WelcomeTourScreenState extends State<WelcomeTourScreen> {
   final PageController _pageController = PageController();
   int _currentStep = 0;
-  late final AnimationController _pulseController;
 
   List<OnboardingStep> get _steps => OnboardingSteps.welcomeTour;
 
   @override
-  void initState() {
-    super.initState();
-    _pulseController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1500),
-    )..repeat(reverse: true);
-  }
-
-  @override
   void dispose() {
     _pageController.dispose();
-    _pulseController.dispose();
     super.dispose();
   }
 
   Future<void> _completeTour() async {
     await TutorialService().markAsSeen(OnboardingSteps.welcomeTourKey);
-    if (mounted) {
-      context.go('/dashboard');
-    }
+    TutorialService.touredThisSession = true;
+    if (mounted) widget.onDone();
   }
 
   void _nextPage() {
@@ -58,139 +54,103 @@ class _WelcomeTourScreenState extends State<WelcomeTourScreen>
 
   @override
   Widget build(BuildContext context) {
+    final c = context.ewuColors;
+    final last = _currentStep == _steps.length - 1;
     return Scaffold(
-      backgroundColor: const Color(0xFF040A14),
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            colors: [
-              Color(0xFF091A33),
-              Color(0xFF061224),
-              Color(0xFF040A14),
-            ],
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-          ),
-        ),
-        child: SafeArea(
-          child: Column(
-            children: [
-              // Skip button
-              Padding(
-                padding: const EdgeInsets.only(top: 12, right: 20),
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: GestureDetector(
-                    onTap: _completeTour,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 16, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.06),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.1),
-                        ),
-                      ),
-                      child: Text(
-                        'Skip Tour',
-                        style: GoogleFonts.sora(
-                          color: Colors.white54,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
+      backgroundColor: widget.embedded ? Colors.transparent : c.bg,
+      body: SafeArea(
+        child: Column(
+          children: [
+            Align(
+              alignment: Alignment.centerRight,
+              child: Padding(
+                padding: const EdgeInsets.only(right: EwuSpace.xs),
+                child: TextButton(
+                  onPressed: _completeTour,
+                  child: Text('Skip', style: EwuText.body(c.textSecondary, weight: FontWeight.w600)),
+                ),
+              ),
+            ),
+            Expanded(
+              child: PageView.builder(
+                controller: _pageController,
+                onPageChanged: (i) => setState(() => _currentStep = i),
+                itemCount: _steps.length,
+                itemBuilder: (context, i) => _TourPage(step: _steps[i], index: i),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(EwuSpace.lg, 0, EwuSpace.lg, EwuSpace.lg),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Semantics(
+                    label: 'Page ${_currentStep + 1} of ${_steps.length}',
+                    child: Row(
+                      children: [
+                        for (var i = 0; i < _steps.length; i++) ...[
+                          if (i > 0) const SizedBox(width: 6),
+                          Expanded(
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 250),
+                              height: 4,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(2),
+                                color: i <= _currentStep ? c.accent : c.borderSubtle,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
+                  ),
+                  const SizedBox(height: EwuSpace.sm),
+                  EwuPillButton(label: last ? 'Start' : 'Next', height: 52, onPressed: _nextPage),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// One idea: a picture, a short title, one sentence.
+class _TourPage extends StatelessWidget {
+  final OnboardingStep step;
+  final int index;
+  const _TourPage({required this.step, required this.index});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.ewuColors;
+    return LayoutBuilder(
+      builder: (context, box) => SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: EwuSpace.lg),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: box.maxHeight),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: SizedBox(
+                  height: 250,
+                  child: Center(
+                    child: switch (index) {
+                      0 => const EwuCampus(width: 330, expandable: true),
+                      1 => const Column(mainAxisSize: MainAxisSize.min, children: [_SampleClass()]),
+                      _ => Icon(step.icon, size: 96, color: c.accent),
+                    },
                   ),
                 ),
               ),
-
-              // Page content
-              Expanded(
-                child: PageView.builder(
-                  controller: _pageController,
-                  onPageChanged: (idx) =>
-                      setState(() => _currentStep = idx),
-                  itemCount: _steps.length,
-                  itemBuilder: (context, index) {
-                    final step = _steps[index];
-                    return _WelcomeTourSlide(
-                      step: step,
-                      index: index,
-                      total: _steps.length,
-                      pulseAnimation: _pulseController,
-                    );
-                  },
-                ),
-              ),
-
-              // Bottom controls
-              Padding(
-                padding: const EdgeInsets.fromLTRB(32, 0, 32, 40),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // Dot indicators
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: List.generate(
-                        _steps.length,
-                        (index) => AnimatedContainer(
-                          duration: const Duration(milliseconds: 300),
-                          width: _currentStep == index ? 24 : 8,
-                          height: 8,
-                          margin: const EdgeInsets.symmetric(horizontal: 3),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(4),
-                            color: _currentStep == index
-                                ? Colors.cyanAccent
-                                : Colors.white.withValues(alpha: 0.15),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 28),
-
-                    // CTA Button
-                    SizedBox(
-                      width: double.infinity,
-                      height: 52,
-                      child: ElevatedButton(
-                        onPressed: _nextPage,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.cyanAccent,
-                          foregroundColor: Colors.black,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          elevation: 0,
-                        ),
-                        child: Text(
-                          _currentStep < _steps.length - 1
-                              ? 'Next'
-                              : "Let's Get Started! 🚀",
-                          style: GoogleFonts.sora(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 15,
-                          ),
-                        ),
-                      ),
-                    ),
-
-                    const SizedBox(height: 12),
-
-                    // Step counter
-                    Text(
-                      '${_currentStep + 1} of ${_steps.length}',
-                      style: GoogleFonts.sora(
-                        color: Colors.white30,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+              const SizedBox(height: EwuSpace.lg),
+              Text(step.title, style: EwuText.display(c.textPrimary)),
+              const SizedBox(height: EwuSpace.sm),
+              Text(step.description, style: EwuText.body(c.textSecondary).copyWith(fontSize: 16)),
+              const SizedBox(height: EwuSpace.xl),
             ],
           ),
         ),
@@ -199,98 +159,46 @@ class _WelcomeTourScreenState extends State<WelcomeTourScreen>
   }
 }
 
-class _WelcomeTourSlide extends StatelessWidget {
-  final OnboardingStep step;
-  final int index;
-  final int total;
-  final AnimationController pulseAnimation;
-
-  const _WelcomeTourSlide({
-    required this.step,
-    required this.index,
-    required this.total,
-    required this.pulseAnimation,
-  });
+/// How the next class looks on Home, with a made-up class.
+class _SampleClass extends StatelessWidget {
+  const _SampleClass();
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 32),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
+    final c = context.ewuColors;
+    return EwuSurfaceCard(
+      child: Row(
         children: [
-          // Animated icon container
-          AnimatedBuilder(
-            animation: pulseAnimation,
-            builder: (context, child) {
-              final scale = 1.0 + (pulseAnimation.value * 0.05);
-              return Transform.scale(
-                scale: scale,
-                child: child,
-              );
-            },
-            child: Container(
-              width: 120,
-              height: 120,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(
-                  colors: [
-                    Colors.cyanAccent.withValues(alpha: 0.2),
-                    Colors.cyanAccent.withValues(alpha: 0.05),
-                    Colors.transparent,
-                  ],
-                ),
-              ),
-              child: Center(
-                child: Container(
-                  width: 80,
-                  height: 80,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: Colors.cyanAccent.withValues(alpha: 0.12),
-                    border: Border.all(
-                      color: Colors.cyanAccent.withValues(alpha: 0.3),
-                      width: 1.5,
-                    ),
-                  ),
-                  child: Icon(
-                    step.icon,
-                    size: 36,
-                    color: Colors.cyanAccent,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Next class', style: EwuText.label(c.accent)),
+                const SizedBox(height: EwuSpace.xxs),
+                Text('Digital Electronics', style: EwuText.title(c.textPrimary)),
+                const SizedBox(height: EwuSpace.xxs),
+                Text('10:10 to 12:10\nRoom 534', style: EwuText.body(c.textSecondary)),
+              ],
+            ),
+          ),
+          const SizedBox(width: EwuSpace.sm),
+          Stack(
+            alignment: Alignment.center,
+            children: [
+              const AnimatedProgressRing(progress: 0.66, size: 88, strokeWidth: 6),
+              SizedBox(
+                width: 66,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Column(
+                    children: [
+                      Text('40 min', style: EwuText.headline(c.textPrimary).copyWith(fontSize: 15)),
+                      Text('starts in', style: EwuText.caption(c.textSecondary)),
+                    ],
                   ),
                 ),
               ),
-            ),
-          ),
-
-          const SizedBox(height: 40),
-
-          // Title
-          Text(
-            step.title,
-            textAlign: TextAlign.center,
-            style: GoogleFonts.sora(
-              color: Colors.white,
-              fontSize: 26,
-              fontWeight: FontWeight.bold,
-              letterSpacing: -0.5,
-              height: 1.2,
-            ),
-          ),
-
-          const SizedBox(height: 20),
-
-          // Description
-          Text(
-            step.description,
-            textAlign: TextAlign.center,
-            style: GoogleFonts.sora(
-              color: Colors.white60,
-              fontSize: 15,
-              fontWeight: FontWeight.w400,
-              height: 1.6,
-            ),
+            ],
           ),
         ],
       ),

@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -51,33 +51,16 @@ class OfficeHoursRepository {
   }
 
   // Fetch submissions created by the current user
-  Future<List<FacultyOfficeHour>> getMySubmissions() async {
-    final user = _supabase.auth.currentUser;
-    if (user == null) return [];
-
-    try {
-      final data = await _supabase
-          .from('faculty_office_hours')
-          .select()
-          .eq('submitted_by', user.id)
-          .order('created_at', ascending: false);
-
-      return (data as List).map((e) => FacultyOfficeHour.fromMap(e)).toList();
-    } catch (e) {
-      return [];
-    }
-  }
 
   // Upload proof and submit multiple office hours rows
   Future<void> submitOfficeHours({
-    required File file,
+    required Uint8List fileBytes,
     required String fileName,
     required String facultyInitials,
     required List<Map<String, String>> slots,
     required String semesterCode,
     String? officeRoom,
   }) async {
-    final fileBytes = await file.readAsBytes();
     final fileSizeBytes = fileBytes.length;
 
     // 1. Request secure resumable upload URL from Supabase Edge Function

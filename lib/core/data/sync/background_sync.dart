@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../config/supabase_config.dart';
@@ -17,6 +18,7 @@ import 'sync_engine.dart';
 /// isolate refreshing could sign the user out). It uses the access token the app
 /// saved last and skips the run when that token is expired — the app then syncs on open.
 Future<void> runBackgroundSync({Duration budget = const Duration(seconds: 25)}) async {
+  WidgetsFlutterBinding.ensureInitialized();
   final db = AppDatabase();
   SupabaseClient? client;
   SyncEngine? engine;

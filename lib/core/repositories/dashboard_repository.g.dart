@@ -51,7 +51,7 @@ final class DashboardRepositoryProvider extends $FunctionalProvider<
 }
 
 String _$dashboardRepositoryHash() =>
-    r'fa4ee127b630576464af0dc660c12feb3a2d89f8';
+    r'dfc153d0a4fb3f6aa24222db52b7eaf7d89ab68f';
 
 @ProviderFor(currentAnalytics)
 final currentAnalyticsProvider = CurrentAnalyticsProvider._();
@@ -89,43 +89,4 @@ final class CurrentAnalyticsProvider extends $FunctionalProvider<
   }
 }
 
-String _$currentAnalyticsHash() => r'bc7b408f99e3908d421810ef8aed818d8bb7f74a';
-
-@ProviderFor(currentSemesterState)
-final currentSemesterStateProvider = CurrentSemesterStateProvider._();
-
-final class CurrentSemesterStateProvider extends $FunctionalProvider<
-        AsyncValue<UserSemesterState?>,
-        UserSemesterState?,
-        FutureOr<UserSemesterState?>>
-    with
-        $FutureModifier<UserSemesterState?>,
-        $FutureProvider<UserSemesterState?> {
-  CurrentSemesterStateProvider._()
-      : super(
-          from: null,
-          argument: null,
-          retry: null,
-          name: r'currentSemesterStateProvider',
-          isAutoDispose: true,
-          dependencies: null,
-          $allTransitiveDependencies: null,
-        );
-
-  @override
-  String debugGetCreateSourceHash() => _$currentSemesterStateHash();
-
-  @$internal
-  @override
-  $FutureProviderElement<UserSemesterState?> $createElement(
-          $ProviderPointer pointer) =>
-      $FutureProviderElement(pointer);
-
-  @override
-  FutureOr<UserSemesterState?> create(Ref ref) {
-    return currentSemesterState(ref);
-  }
-}
-
-String _$currentSemesterStateHash() =>
-    r'2510b44b8d6afdffa612349c844746d0ac9d6fc2';
+String _$currentAnalyticsHash() => r'a57636f955c4965ff32a127ae7d3a4c4719f157e';

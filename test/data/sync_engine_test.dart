@@ -116,6 +116,48 @@ void main() {
     expect((await db.getRows('grade_scale')).map((r) => r['grade']), ['A']);
   });
 
+  group('app_config scope (E1)', () {
+    Future<Map<String, dynamic>> config() async => {
+          for (final r in await db.getRows('app_config')) '${r['key']}': r['value'],
+        };
+
+    test('without a config scope app_config comes with reference', () async {
+      server.write('reference', 'app_config', 'promo_banner', {'key': 'promo_banner', 'value': 1});
+      await engine.sync();
+      expect(await config(), {'promo_banner': 1});
+      expect(server.pullLog, contains(('reference', 'app_config')));
+    });
+
+    test('with a config scope a reference change does not re-pull app_config', () async {
+      // Old server: app_config only in reference.
+      server.write('reference', 'app_config', 'promo_banner', {'key': 'promo_banner', 'value': 1});
+      server.write('reference', 'app_config', 'old_key', {'key': 'old_key', 'value': 0});
+      await engine.sync();
+
+      // New server publishes app_config in 'config' too (without old_key).
+      server.write('config', 'app_config', 'promo_banner', {'key': 'promo_banner', 'value': 2});
+      server.pullLog.clear();
+      await engine.sync();
+      expect(await config(), {'promo_banner': 2}, reason: 'config replaces the rows reference left');
+      expect(server.pullLog, [('config', 'app_config')]);
+
+      // A reference bump now pulls the other reference tables only.
+      server.write('reference', 'grade_scale', 'A|modern', {'grade': 'A', 'policy': 'modern', 'point': 4});
+      server.pullLog.clear();
+      await engine.sync();
+      expect(server.pullLog.where((p) => p.$1 == 'reference').map((p) => p.$2), isNot(contains('app_config')));
+      expect(server.pullLog.where((p) => p.$1 == 'reference'), isNotEmpty);
+      expect(await config(), {'promo_banner': 2});
+    });
+
+    test('catalog lists the config scope', () {
+      expect(ScopeCatalog.tablesFor('config').single.server, 'app_config');
+      expect(ScopeCatalog.tablesFor('reference').map((t) => t.server), contains('app_config'));
+      expect(ScopeCatalog.tablesFor('reference', hasConfigScope: true).map((t) => t.server),
+          isNot(contains('app_config')));
+    });
+  });
+
   test('semester scopes: courses stored with canonical semester key', () async {
     server.write('courses:fall2026', 'courses_fall2026', 's1', {'id': 's1', 'course_code': 'CSE101'});
     await engine.sync();

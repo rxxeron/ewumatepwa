@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../theme/ewu_theme_extension.dart';
 import 'package:shimmer/shimmer.dart';
 
 class SkeletonLoader extends StatelessWidget {
@@ -20,13 +21,13 @@ class SkeletonLoader extends StatelessWidget {
     return Container(
       margin: margin,
       child: Shimmer.fromColors(
-        baseColor: const Color(0xFF1E1E2E), // Match our dark theme card color
-        highlightColor: const Color(0xFF2A2A3E), // Slightly lighter for the shimmer effect
+        baseColor: context.ewuColors.surfaceElevated,
+        highlightColor: context.ewuColors.borderSubtle,
         child: Container(
           width: width,
           height: height,
           decoration: BoxDecoration(
-            color: Colors.white, // The color here doesn't matter much as shimmer overrides it, but needs to be opaque
+            color: context.ewuColors.textPrimary, // The color here doesn't matter much as shimmer overrides it, but needs to be opaque
             borderRadius: BorderRadius.circular(borderRadius),
           ),
         ),
@@ -68,12 +69,12 @@ class CardSkeleton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Shimmer.fromColors(
-      baseColor: const Color(0xFF1E1E2E),
-      highlightColor: const Color(0xFF2A2A3E),
+      baseColor: context.ewuColors.surfaceElevated,
+      highlightColor: context.ewuColors.borderSubtle,
       child: Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: context.ewuColors.textPrimary,
           borderRadius: BorderRadius.circular(16),
         ),
         child: Column(
@@ -84,7 +85,7 @@ class CardSkeleton extends StatelessWidget {
               width: 150,
               height: 20,
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: context.ewuColors.textPrimary,
                 borderRadius: BorderRadius.circular(4),
               ),
             ),
@@ -93,7 +94,7 @@ class CardSkeleton extends StatelessWidget {
               width: double.infinity,
               height: 14,
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: context.ewuColors.textPrimary,
                 borderRadius: BorderRadius.circular(4),
               ),
             ),
@@ -102,7 +103,7 @@ class CardSkeleton extends StatelessWidget {
               width: 200,
               height: 14,
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: context.ewuColors.textPrimary,
                 borderRadius: BorderRadius.circular(4),
               ),
             ),

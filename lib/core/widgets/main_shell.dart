@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'glass_kit.dart';
 import '../providers/scaffold_provider.dart';
 import 'app_drawer.dart';
+import '../../features/academics/academics_screen.dart';
 import '../../features/auth/auth_providers.dart';
 
 import 'primitives/ewu_floating_nav_bar.dart';
@@ -53,12 +54,12 @@ class _MainShellState extends ConsumerState<MainShell> {
     ref.listen<AsyncValue<bool>>(requiresGradeEntryProvider, (previous, next) {
       if (next.hasValue && next.value == true) {
         debugPrint("[MainShell] Grade blocker detected! Redirecting to grade entry.");
-        context.go('/results/grade-entry');
+        context.go(AcademicsRoutes.gradeEntry);
       }
     });
 
     // Determine current index based on location
-    final location = GoRouterState.of(context).uri.toString();
+    final location = GoRouterState.of(context).uri.path;
     int currentIndex = _getSelectedIndex(location);
 
     return ProviderScope(
@@ -67,18 +68,8 @@ class _MainShellState extends ConsumerState<MainShell> {
       ],
       child: FullGradientScaffold(
         scaffoldKey: _scaffoldKey,
-        body: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 250),
-          switchInCurve: Curves.easeIn,
-          switchOutCurve: Curves.easeOut,
-          transitionBuilder: (Widget child, Animation<double> animation) {
-            return FadeTransition(
-              opacity: animation,
-              child: child,
-            );
-          },
-          child: widget.child,
-        ),
+        // The routes animate themselves (EwuPageTransitionsBuilder).
+        body: widget.child,
         drawer: const AppDrawer(),
         bottomNavigationBar: _shouldShowBottomNav(location)
             ? EwuFloatingNavBar(
@@ -94,7 +85,7 @@ class _MainShellState extends ConsumerState<MainShell> {
   int _getSelectedIndex(String location) {
     if (location.startsWith('/dashboard')) return 0;
     if (location.startsWith('/tasks')) return 1;
-    if (location.startsWith('/semester-progress')) return 2;
+    if (location.startsWith(AcademicsRoutes.root)) return 2;
     if (location.startsWith('/schedule-manager')) return 3;
     if (location.startsWith('/services')) return 4;
     return 0; // Default or fallback
@@ -103,7 +94,7 @@ class _MainShellState extends ConsumerState<MainShell> {
   bool _shouldShowBottomNav(String location) {
     return location == '/dashboard' ||
         location == '/tasks' ||
-        location == '/semester-progress' ||
+        location == AcademicsRoutes.root ||
         location == '/schedule-manager' ||
         location == '/services';
   }
@@ -117,7 +108,7 @@ class _MainShellState extends ConsumerState<MainShell> {
         context.go('/tasks');
         break;
       case 2:
-        context.go('/semester-progress');
+        context.go(AcademicsRoutes.root);
         break;
       case 3:
         context.go('/schedule-manager');

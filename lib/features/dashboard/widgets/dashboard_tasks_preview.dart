@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import '../../../core/theme/ewu_theme_extension.dart';
-import '../hero_card.dart';
+import '../../../core/widgets/primitives/ewu_surface_card.dart';
+import '../../../core/theme/ewu_tokens.dart';
 
 /// Clean, high-contrast task preview section for the Dashboard.
 class DashboardTasksPreview extends StatelessWidget {
@@ -33,7 +34,7 @@ class DashboardTasksPreview extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Text(
-              "Upcoming Tasks",
+              'Upcoming tasks',
               style: GoogleFonts.sora(
                 fontSize: 18,
                 fontWeight: FontWeight.w700,
@@ -44,8 +45,8 @@ class DashboardTasksPreview extends StatelessWidget {
             TextButton(
               onPressed: onSeeAll,
               child: Text(
-                "See All",
-                style: GoogleFonts.sora(
+                'See all',
+                style: GoogleFonts.inter(
                   color: colors.primaryCyan,
                   fontWeight: FontWeight.w600,
                   fontSize: 13,
@@ -56,12 +57,12 @@ class DashboardTasksPreview extends StatelessWidget {
         ),
         const SizedBox(height: 10),
         if (pendingTasks.isEmpty)
-          HeroCard(
-            iconInfo: Icons.task_alt_rounded,
-            title: "All Done!",
-            subtitle: "No pending tasks.",
-            color: colors.secondarySoftBlue,
-            iconMode: true,
+          EwuSurfaceCard(
+            padding: EdgeInsets.zero,
+            child: Padding(
+              padding: const EdgeInsets.all(EwuSpace.md),
+              child: Text('Nothing due yet', style: EwuText.body(colors.textSecondary)),
+            ),
           )
         else ...[
           ...pendingTasks.map((t) {
@@ -71,44 +72,31 @@ class DashboardTasksPreview extends StatelessWidget {
                 ? DateFormat('MMM d, h:mm a').format(dueDate.toLocal())
                 : 'No due date';
 
-            return Container(
-              margin: const EdgeInsets.only(bottom: 10),
-              decoration: BoxDecoration(
-                color: colors.surfaceNavyBlue.withValues(alpha: colors.isDark ? 0.7 : 0.95),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: colors.borderSubtle),
-              ),
-              child: Material(
-                color: Colors.transparent,
-                child: ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                  leading: Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: colors.primaryCyan.withValues(alpha: colors.isDark ? 0.14 : 0.12),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(Icons.assignment_rounded, color: colors.primaryCyan, size: 20),
-                  ),
-                  title: Text(
-                    t['title']?.toString() ?? 'Untitled Task',
-                    style: GoogleFonts.sora(
-                      color: colors.primaryText,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 14,
+            return EwuSurfaceCard(
+              margin: const EdgeInsets.only(bottom: EwuSpace.sm),
+              onTap: () => onTaskTap(t),
+              child: Row(
+                children: [
+                  Icon(Icons.check_box_outline_blank_rounded, color: colors.textMuted),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          t['title']?.toString() ?? 'Untitled task',
+                          style: EwuText.body(colors.textPrimary, weight: FontWeight.w600).copyWith(height: 1.3),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          "${t['course_code']?.toString() ?? 'General'}, $formattedDue",
+                          style: EwuText.label(colors.textSecondary, weight: FontWeight.w400),
+                        ),
+                      ],
                     ),
                   ),
-                  subtitle: Text(
-                    "${t['course_code']?.toString() ?? 'General'} • $formattedDue",
-                    style: GoogleFonts.sora(
-                      color: colors.secondaryText,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w400,
-                    ),
-                  ),
-                  trailing: Icon(Icons.chevron_right_rounded, color: colors.secondaryText),
-                  onTap: () => onTaskTap(t),
-                ),
+                  Icon(Icons.chevron_right_rounded, color: colors.textMuted),
+                ],
               ),
             );
           }),

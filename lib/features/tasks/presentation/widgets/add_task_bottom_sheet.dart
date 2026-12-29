@@ -1,20 +1,28 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../../core/models/task.dart';
 import '../../../../core/providers/academic_providers.dart';
+import '../../../../core/repositories/auth_repository.dart';
 import '../../../../core/repositories/task_repository.dart';
-import '../../../../core/theme/app_colors.dart';
+import '../../../../core/theme/ewu_theme_extension.dart';
+import '../../../../core/theme/ewu_tokens.dart';
 import '../../../../core/utils/error_utils.dart';
+import '../../../../core/widgets/app_feedback.dart';
+import '../../../../core/widgets/primitives/ewu_chips.dart';
+import '../../../../core/widgets/primitives/ewu_course_code.dart';
+import '../../../../core/widgets/primitives/ewu_form.dart';
+import '../../../../core/widgets/primitives/ewu_pill_button.dart';
 import '../../../course_browser/presentation/providers/course_browser_providers.dart';
+
+/// Opens the sheet to add a task, or to change [task]. True once saved.
+Future<bool?> showTaskSheet(BuildContext context, {Task? task}) =>
+    showAppSheet<bool>(context, builder: (_) => AddTaskBottomSheet(existingTask: task));
 
 class AddTaskBottomSheet extends ConsumerStatefulWidget {
   final Task? existingTask;
-
   const AddTaskBottomSheet({super.key, this.existingTask});
 
   @override
@@ -22,549 +30,184 @@ class AddTaskBottomSheet extends ConsumerStatefulWidget {
 }
 
 class _AddTaskBottomSheetState extends ConsumerState<AddTaskBottomSheet> {
-  final _supabase = Supabase.instance.client;
-  User? get user => _supabase.auth.currentUser;
+  static const _none = 'No course';
 
-  String? selectedCourse;
-  DateTime? assignedDate;
-  DateTime? endDate;
-  TimeOfDay? dueTime;
-  String? selectedType;
-  final TextEditingController _titleController = TextEditingController();
+  /// The stored type to the name shown.
+  static const _types = {
+    'Quiz': 'Quiz',
+    'Short Quiz': 'Short quiz',
+    'Assignment': 'Assignment',
+    'Lab Report': 'Lab report',
+    'Project': 'Project',
+    'Term Paper': 'Term paper',
+    'Mid Exam': 'Mid exam',
+    'Final Exam': 'Final exam',
+    'Others': 'Other',
+  };
 
-  List<String> enrolledCourses = [];
-  bool _isLoadingCourses = true;
-  bool _isSaving = false;
-
-  final List<String> taskTypes = [
-    'Mid Exam',
-    'Final Exam',
-    'Quiz',
-    'Short Quiz',
-    'Term Paper',
-    'Assignment',
-    'Project',
-    'Lab Report',
-    'Others'
-  ];
+  late final Task? _task = widget.existingTask;
+  late final _title = TextEditingController(text: _task?.title);
+  late String? _course = _task?.courseCode;
+  late String? _type = _task?.type;
+  DateTime? _day;
+  // A task without a time is due at the end of its day, not at its start.
+  TimeOfDay _time = const TimeOfDay(hour: 23, minute: 59);
+  bool _saving = false;
+  String? _problem;
 
   @override
   void initState() {
     super.initState();
-    _fetchEnrolledCourses();
-
-    if (widget.existingTask != null) {
-      final t = widget.existingTask!;
-      _titleController.text = t.title;
-      selectedCourse = t.courseCode;
-      selectedType = t.type;
-      assignedDate = t.assignDate?.toLocal();
-      if (t.dueDate != null) {
-        final localDue = t.dueDate!.toLocal();
-        endDate = DateTime(localDue.year, localDue.month, localDue.day);
-        dueTime = TimeOfDay(hour: localDue.hour, minute: localDue.minute);
-      }
-    } else {
-      assignedDate = DateTime.now();
-    }
-  }
-
-  Future<void> _fetchEnrolledCourses() async {
-    try {
-      final codes = await ref.read(userEnrollmentsProvider.future);
-
-      if (mounted) {
-        setState(() {
-          enrolledCourses = List<String>.from(codes);
-
-          if (widget.existingTask != null &&
-              selectedCourse != null &&
-              !enrolledCourses.contains(selectedCourse) &&
-              selectedCourse != 'Other') {
-            enrolledCourses.add(selectedCourse!);
-          }
-
-          _isLoadingCourses = false;
-        });
-      }
-    } catch (e) {
-      if (kDebugMode) debugPrint("Error fetching courses: $e");
-      if (mounted) {
-        setState(() => _isLoadingCourses = false);
-      }
+    final due = _task?.dueDate?.toLocal();
+    if (due != null) {
+      _day = DateTime(due.year, due.month, due.day);
+      _time = TimeOfDay.fromDateTime(due);
     }
   }
 
   @override
   void dispose() {
-    _titleController.dispose();
+    _title.dispose();
     super.dispose();
   }
 
-  Future<void> _selectDate(BuildContext context, bool isAssigned) async {
-    final DateTime? picked = await showDatePicker(
+  Future<void> _pickDay() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
       context: context,
-      initialDate: (isAssigned ? assignedDate : endDate) ?? DateTime.now(),
-      firstDate: DateTime(2020),
-      lastDate: DateTime(2030),
-      builder: (context, child) {
-        return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: const ColorScheme.dark(
-              primary: AppColors.primaryCyan,
-              onPrimary: AppColors.primaryNavy,
-              surface: Color(0xFF0D2342),
-              onSurface: Colors.white,
-            ),
-            dialogTheme: DialogThemeData(backgroundColor: const Color(0xFF09182D)),
-          ),
-          child: child!,
-        );
-      },
+      initialDate: _day ?? now,
+      firstDate: DateTime(now.year - 1),
+      lastDate: DateTime(now.year + 3),
     );
-    if (picked != null && mounted) {
-      setState(() {
-        if (isAssigned) {
-          assignedDate = picked;
-        } else {
-          endDate = picked;
-        }
-      });
-    }
+    if (picked != null && mounted) setState(() => _day = picked);
   }
 
-  Future<void> _selectTime(BuildContext context) async {
-    final TimeOfDay? picked = await showTimePicker(
-      context: context,
-      initialTime: dueTime ?? TimeOfDay.now(),
-      builder: (context, child) {
-        return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: const ColorScheme.dark(
-              primary: AppColors.primaryCyan,
-              onPrimary: AppColors.primaryNavy,
-              surface: Color(0xFF0D2342),
-              onSurface: Colors.white,
-            ),
-            dialogTheme: DialogThemeData(backgroundColor: const Color(0xFF09182D)),
-          ),
-          child: child!,
-        );
-      },
-    );
-    if (picked != null && mounted) {
-      setState(() {
-        dueTime = picked;
-      });
-    }
+  Future<void> _pickTime() async {
+    final picked = await showTimePicker(context: context, initialTime: _time);
+    if (picked != null && mounted) setState(() => _time = picked);
   }
 
-  String _formatDate(DateTime? date) {
-    if (date == null) return 'Select Date';
-    return "${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}";
-  }
-
-  Future<void> _saveTask() async {
-    if (user == null) return;
-
-    if (selectedType == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Please select a Task Type', style: GoogleFonts.sora()),
-          backgroundColor: const Color(0xFFF43F5E),
-        ),
-      );
-      return;
-    }
-
-    setState(() => _isSaving = true);
-
+  Future<void> _save() async {
+    final day = _day;
+    final missing = _type == null
+        ? 'Choose what it is.'
+        : day == null
+            ? 'Choose the date.'
+            : null;
+    if (missing != null) return setState(() => _problem = missing);
+    final user = ref.read(currentUserProvider);
+    if (user == null) return setState(() => _problem = 'Please sign in again.');
+    setState(() {
+      _saving = true;
+      _problem = null;
+    });
+    final typed = _title.text.trim();
+    final title = typed.isNotEmpty ? typed : [_types[_type] ?? _type!, if (_course != null) _course!].join(', ');
+    final due = DateTime(day!.year, day.month, day.day, _time.hour, _time.minute).toUtc();
+    final semester = ref.read(currentSemesterCodeProvider).value;
+    final old = _task;
     try {
-      String finalTitle = _titleController.text.trim();
-      if (finalTitle.isEmpty) {
-        final typeStr = selectedType ?? "Task";
-        final courseStr = selectedCourse ?? "General";
-        finalTitle = "$typeStr - $courseStr";
-      }
-
-      DateTime? finalDueDate;
-      if (endDate != null) {
-        if (dueTime != null) {
-          finalDueDate = DateTime(
-            endDate!.year,
-            endDate!.month,
-            endDate!.day,
-            dueTime!.hour,
-            dueTime!.minute,
-          );
-        } else {
-          finalDueDate = endDate;
-        }
-      }
-
-      final taskRepo = ref.read(taskRepositoryProvider);
-
-      if (widget.existingTask != null) {
-        final updatedTask = widget.existingTask!.copyWith(
-          title: finalTitle,
-          courseCode: selectedCourse,
-          type: selectedType,
-          assignDate: assignedDate?.toUtc(),
-          dueDate: finalDueDate?.toUtc(),
-          semesterCode: ref.read(currentSemesterCodeProvider).value,
+      final repo = ref.read(taskRepositoryProvider);
+      if (old != null) {
+        await repo.updateTask(
+          user.id,
+          old.copyWith(title: title, courseCode: _course, type: _type, dueDate: due, semesterCode: old.semesterCode ?? semester),
         );
-        await taskRepo.updateTask(user!.id, updatedTask);
-        if (mounted) {
-          ref.invalidate(allTasksStreamProvider);
-          Navigator.pop(context, true);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Task successfully updated', style: GoogleFonts.sora()),
-              backgroundColor: const Color(0xFF10B981),
-            ),
-          );
-        }
       } else {
-        final newTask = Task(
-          id: const Uuid().v4(),
-          userId: user!.id,
-          title: finalTitle,
-          courseCode: selectedCourse,
-          type: selectedType,
-          assignDate: assignedDate?.toUtc(),
-          dueDate: finalDueDate?.toUtc(),
-          semesterCode: ref.read(currentSemesterCodeProvider).value,
-          isCompleted: false,
-          createdAt: DateTime.now().toUtc(),
-        );
-
-        await taskRepo.createTask(user!.id, newTask);
-        if (mounted) {
-          ref.invalidate(allTasksStreamProvider);
-          Navigator.pop(context, true);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Task successfully added', style: GoogleFonts.sora()),
-              backgroundColor: const Color(0xFF10B981),
-            ),
-          );
-        }
-      }
-    } catch (e) {
-      if (kDebugMode) debugPrint("Error saving task: $e");
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(AuthErrorUtils.getFriendlyMessage(e), style: GoogleFonts.sora()),
-            backgroundColor: const Color(0xFFF43F5E),
+        await repo.createTask(
+          user.id,
+          Task(
+            id: const Uuid().v4(),
+            userId: user.id,
+            title: title,
+            courseCode: _course,
+            type: _type,
+            assignDate: DateTime.now().toUtc(),
+            dueDate: due,
+            semesterCode: semester,
+            isCompleted: false,
+            createdAt: DateTime.now().toUtc(),
           ),
         );
       }
+      ref.invalidate(allTasksStreamProvider);
+      if (!mounted) return;
+      showAppSnackBar(context, _task == null ? 'Task added' : 'Task saved');
+      Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) setState(() => _problem = AuthErrorUtils.getFriendlyMessage(e));
     } finally {
-      if (mounted) {
-        setState(() => _isSaving = false);
-      }
+      if (mounted) setState(() => _saving = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final bool isEdit = widget.existingTask != null;
-    return Container(
-      decoration: BoxDecoration(
-        color: const Color(0xFF09182D),
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        border: Border(
-          top: BorderSide(color: Colors.white.withValues(alpha: 0.12), width: 1.2),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.5),
-            blurRadius: 24,
-            offset: const Offset(0, -4),
+    final c = context.ewuColors;
+    final mine = ref.watch(userEnrollmentsProvider).value ?? const <String>[];
+    final codes = {...mine, if (_course != null) _course!}.toList();
+    const side = EdgeInsets.symmetric(horizontal: EwuSpace.lg);
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(0, EwuSpace.xs, 0, EwuSpace.lg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(padding: side, child: Text(_task == null ? 'Add a task' : 'Change the task', style: EwuText.title(c.textPrimary))),
+          const SizedBox(height: EwuSpace.md),
+          if (codes.isNotEmpty) ...[
+            EwuCoursePicker(
+              padding: side,
+              codes: [...codes, _none],
+              selected: _course ?? _none,
+              onSelected: (v) => setState(() => _course = v == _none ? null : v),
+            ),
+            const SizedBox(height: EwuSpace.sm),
+          ],
+          EwuChips<String?>(
+            items: {..._types, if (_type != null && !_types.containsKey(_type)) _type!: _type!},
+            selected: _type,
+            onSelected: (v) => setState(() {
+              _type = v;
+              _problem = null;
+            }),
           ),
-        ],
-      ),
-      padding: EdgeInsets.only(
-        top: 14,
-        left: 20,
-        right: 20,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
-      ),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 44,
-                height: 4.5,
-                decoration: BoxDecoration(
-                  color: Colors.white24,
-                  borderRadius: BorderRadius.circular(3),
-                ),
-              ),
-            ),
-            const SizedBox(height: 18),
-            Center(
-              child: Text(
-                isEdit ? "Edit Task" : "Add New Task",
-                style: GoogleFonts.sora(
-                  color: Colors.white,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: -0.3,
-                ),
-              ),
-            ),
-            const SizedBox(height: 20),
-
-            _isLoadingCourses
-                ? const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(16.0),
-                      child: CircularProgressIndicator(color: AppColors.primaryCyan),
-                    ),
-                  )
-                : DropdownButtonFormField<String>(
-                    initialValue: selectedCourse,
-                    dropdownColor: const Color(0xFF0D2342),
-                    icon: const Icon(Icons.keyboard_arrow_down_rounded, color: AppColors.primaryCyan),
-                    style: GoogleFonts.sora(color: Colors.white, fontSize: 14),
-                    decoration: InputDecoration(
-                      labelText: 'Course',
-                      labelStyle: GoogleFonts.sora(color: AppColors.secondaryText, fontSize: 13),
-                      filled: true,
-                      fillColor: AppColors.surfaceNavyBlue,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        borderSide: const BorderSide(color: AppColors.primaryCyan, width: 1.5),
-                      ),
-                    ),
-                    items: [
-                      ...enrolledCourses.map((String value) {
-                        return DropdownMenuItem<String>(
-                          value: value,
-                          child: Text(value, style: GoogleFonts.sora(color: Colors.white)),
-                        );
-                      }),
-                      DropdownMenuItem<String>(
-                        value: 'Other',
-                        child: Text('Other / No Course', style: GoogleFonts.sora(color: AppColors.secondaryText)),
-                      ),
-                    ],
-                    onChanged: (newValue) {
-                      setState(() {
-                        selectedCourse = newValue == 'Other' ? null : newValue;
-                      });
-                    },
-                  ),
-            const SizedBox(height: 16),
-
-            DropdownButtonFormField<String>(
-              initialValue: selectedType,
-              dropdownColor: const Color(0xFF0D2342),
-              icon: const Icon(Icons.keyboard_arrow_down_rounded, color: AppColors.primaryCyan),
-              style: GoogleFonts.sora(color: Colors.white, fontSize: 14),
-              decoration: InputDecoration(
-                labelText: 'Task Type *',
-                labelStyle: GoogleFonts.sora(color: AppColors.secondaryText, fontSize: 13),
-                filled: true,
-                fillColor: AppColors.surfaceNavyBlue,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: const BorderSide(color: AppColors.primaryCyan, width: 1.5),
-                ),
-              ),
-              items: taskTypes.map((String value) {
-                return DropdownMenuItem<String>(
-                  value: value,
-                  child: Text(value, style: GoogleFonts.sora(color: Colors.white)),
-                );
-              }).toList(),
-              onChanged: (newValue) {
-                setState(() {
-                  selectedType = newValue;
-                });
-              },
-            ),
-            const SizedBox(height: 16),
-
-            TextField(
-              controller: _titleController,
-              style: GoogleFonts.sora(color: Colors.white, fontSize: 14),
-              decoration: InputDecoration(
-                labelText: 'Title (Optional)',
-                hintText: 'Defaults to Type - Course Code',
-                hintStyle: GoogleFonts.sora(color: Colors.white24, fontSize: 13),
-                labelStyle: GoogleFonts.sora(color: AppColors.secondaryText, fontSize: 13),
-                filled: true,
-                fillColor: AppColors.surfaceNavyBlue,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: const BorderSide(color: AppColors.primaryCyan, width: 1.5),
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            Row(
+          const SizedBox(height: EwuSpace.md),
+          Padding(
+            padding: side,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: () => _selectDate(context, true),
-                    child: InputDecorator(
-                      decoration: InputDecoration(
-                        labelText: 'Assigned Date',
-                        labelStyle: GoogleFonts.sora(color: AppColors.secondaryText, fontSize: 13),
-                        filled: true,
-                        fillColor: AppColors.surfaceNavyBlue,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: const BorderSide(color: AppColors.primaryCyan, width: 1.5),
-                        ),
-                        prefixIcon: const Icon(Icons.calendar_today_rounded, size: 16, color: AppColors.primaryCyan),
-                      ),
-                      child: Text(
-                        _formatDate(assignedDate),
-                        style: GoogleFonts.sora(color: Colors.white, fontSize: 13),
-                      ),
-                    ),
-                  ),
+                EwuField(
+                  label: 'Title',
+                  controller: _title,
+                  hint: 'For example Chapter 3',
+                  capitalization: TextCapitalization.sentences,
+                  action: TextInputAction.done,
                 ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: () => _selectDate(context, false),
-                    child: InputDecorator(
-                      decoration: InputDecoration(
-                        labelText: 'End Date / Due',
-                        labelStyle: GoogleFonts.sora(color: AppColors.secondaryText, fontSize: 13),
-                        filled: true,
-                        fillColor: AppColors.surfaceNavyBlue,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: const BorderSide(color: AppColors.primaryCyan, width: 1.5),
-                        ),
-                        prefixIcon: const Icon(Icons.event_available_rounded, size: 16, color: AppColors.primaryCyan),
-                      ),
-                      child: Text(
-                        _formatDate(endDate),
-                        style: GoogleFonts.sora(color: Colors.white, fontSize: 13),
-                      ),
-                    ),
+                EwuFieldPair(
+                  EwuTapField(
+                    label: 'Date',
+                    value: _day == null ? null : DateFormat('EEE, d MMM').format(_day!),
+                    hint: 'Choose',
+                    onTap: _pickDay,
                   ),
+                  EwuTapField(label: 'Time', value: _time.format(context), hint: '', onTap: _pickTime),
+                ),
+                if (_problem != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: EwuSpace.sm),
+                    child: Semantics(liveRegion: true, child: Text(_problem!, style: EwuText.label(c.error, weight: FontWeight.w500))),
+                  ),
+                EwuPillButton(
+                  label: _task == null ? 'Save task' : 'Save changes',
+                  height: 52,
+                  isLoading: _saving,
+                  onPressed: _saving ? null : _save,
                 ),
               ],
             ),
-            const SizedBox(height: 16),
-
-            InkWell(
-              borderRadius: BorderRadius.circular(14),
-              onTap: () => _selectTime(context),
-              child: InputDecorator(
-                decoration: InputDecoration(
-                  labelText: 'Due Time',
-                  labelStyle: GoogleFonts.sora(color: AppColors.secondaryText, fontSize: 13),
-                  filled: true,
-                  fillColor: AppColors.surfaceNavyBlue,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: const BorderSide(color: AppColors.primaryCyan, width: 1.5),
-                  ),
-                  prefixIcon: const Icon(Icons.access_time_rounded, size: 16, color: AppColors.primaryCyan),
-                ),
-                child: Text(
-                  dueTime != null ? dueTime!.format(context) : 'Select Time',
-                  style: GoogleFonts.sora(color: Colors.white, fontSize: 13),
-                ),
-              ),
-            ),
-            const SizedBox(height: 26),
-
-            SizedBox(
-              width: double.infinity,
-              height: 52,
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primaryCyan,
-                  foregroundColor: AppColors.primaryNavy,
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                ),
-                onPressed: _isSaving ? null : _saveTask,
-                child: _isSaving
-                    ? const SizedBox(
-                        width: 24,
-                        height: 24,
-                        child: CircularProgressIndicator(color: AppColors.primaryNavy, strokeWidth: 2.5),
-                      )
-                    : Text(
-                        isEdit ? 'UPDATE TASK' : 'ADD TASK',
-                        style: GoogleFonts.sora(
-                          color: AppColors.primaryNavy,
-                          fontWeight: FontWeight.w800,
-                          fontSize: 14,
-                          letterSpacing: 0.5,
-                        ),
-                      ),
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

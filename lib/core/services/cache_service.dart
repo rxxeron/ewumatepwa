@@ -57,44 +57,6 @@ class CacheService {
   }
 
   // Type specific accessors
-  Future<void> cacheProfile(String userId, Map<String, dynamic> data) =>
-      setMapData(_profileBox, userId, data);
-  Map<String, dynamic>? getCachedProfile(String userId) =>
-      getMapData(_profileBox, userId);
-
-  Future<void> cacheDashboardAnalytics(
-    String userId,
-    String semesterCode,
-    Map<String, dynamic> data,
-  ) => setMapData(_dashboardBox, '${userId}_${semesterCode}_analytics', data);
-
-  Map<String, dynamic>? getCachedDashboardAnalytics(String userId, String semesterCode) =>
-      getMapData(_dashboardBox, '${userId}_${semesterCode}_analytics');
-
-  Future<void> cacheDashboardSchedule(
-    String userId,
-    String semesterCode,
-    Map<String, dynamic> data, {
-    String? dateStr,
-  }) {
-    data['_cache_updated_at'] = DateTime.now().toIso8601String();
-    if (dateStr != null) {
-      setMapData(_dashboardBox, '${userId}_${semesterCode}_${dateStr}_schedule', data);
-    }
-    return setMapData(_dashboardBox, '${userId}_${semesterCode}_schedule', data);
-  }
-
-  Map<String, dynamic>? getCachedDashboardSchedule(
-    String userId, 
-    String semesterCode, {
-    String? dateStr,
-  }) {
-    if (dateStr != null) {
-      final dateSpecific = getMapData(_dashboardBox, '${userId}_${semesterCode}_${dateStr}_schedule');
-      if (dateSpecific != null) return dateSpecific;
-    }
-    return getMapData(_dashboardBox, '${userId}_${semesterCode}_schedule');
-  }
 
   Future<void> invalidateDashboardSchedule(String userId, String semesterCode) async {
     try {
@@ -124,78 +86,6 @@ class CacheService {
       if (Hive.isBoxOpen(name)) await Hive.box(name).clear();
     }
     // Note: We keep global data like 'course_catalog' and 'faculty' intact
-  }
-
-  // --- Offline Sync Queue ---
-  Future<void> _enqueueLock = Future.value();
-
-  Future<void> enqueueMutation(String userId, Map<String, dynamic> mutation) async {
-    _enqueueLock = _enqueueLock.then((_) async {
-      final box = Hive.box(_syncQueueBox);
-      final key = '${userId}_queue';
-      final existingDataStr = box.get(key) as String?;
-      
-      List<dynamic> queue = [];
-      if (existingDataStr != null) {
-        try {
-          queue = jsonDecode(existingDataStr) as List<dynamic>;
-        } catch (_) {}
-      }
-      
-      queue.add(mutation);
-      await box.put(key, jsonEncode(queue));
-      if (kDebugMode) debugPrint('[CacheService] Enqueued mutation: ${mutation['action']}');
-    }).catchError((e) {
-      if (kDebugMode) debugPrint('[CacheService] Enqueue error: $e');
-    });
-    return _enqueueLock;
-  }
-
-  List<Map<String, dynamic>> getSyncQueue(String userId) {
-    final box = Hive.box(_syncQueueBox);
-    final key = '${userId}_queue';
-    final existingDataStr = box.get(key) as String?;
-    
-    if (existingDataStr != null) {
-      final decoded = jsonDecode(existingDataStr) as List<dynamic>;
-      return decoded.map((e) => e as Map<String, dynamic>).toList();
-    }
-    return [];
-  }
-
-  Future<void> removeQueueItemByMatch(String userId, bool Function(Map<String, dynamic>) test) async {
-    final box = Hive.box(_syncQueueBox);
-    final key = '${userId}_queue';
-    final existingDataStr = box.get(key) as String?;
-    
-    if (existingDataStr != null) {
-      List<dynamic> queue = jsonDecode(existingDataStr);
-      queue.removeWhere((item) => test(item as Map<String, dynamic>));
-      await box.put(key, jsonEncode(queue));
-    }
-  }
-
-  Future<void> removeQueueItem(String userId, String id) async {
-    await removeQueueItemByMatch(userId, (item) {
-      if (item.containsKey('taskId') && item['taskId'] == id) return true;
-      if (item.containsKey('task') && item['task']['id'] == id) return true;
-      if (item.containsKey('data') && item['data']['course_code'] == id) return true;
-      return false;
-    });
-  }
-
-  Future<void> clearSyncQueue(String userId) async {
-    final box = Hive.box(_syncQueueBox);
-    await box.delete('${userId}_queue');
-  }
-
-  void clearEnrollmentCache(String userId, String semesterCode) {
-    Hive.box(_dashboardBox).delete('enrollment_codes_${userId}_$semesterCode');
-    Hive.box(_dashboardBox).delete('available_courses_$semesterCode');
-  }
-
-  void clearSemesterProgressCache(String userId, String semesterCode) {
-    Hive.box(_semesterProgressBox).delete('marks_${userId}_$semesterCode');
   }
 
   // --- Auth Persistence for Zero-Wait Entry ---

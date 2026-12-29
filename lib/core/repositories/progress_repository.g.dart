@@ -90,10 +90,18 @@ final class CurrentSemesterMarksProvider extends $FunctionalProvider<
 }
 
 String _$currentSemesterMarksHash() =>
-    r'561c4e5ec33cd1fd448d3da105af001754fa4639';
+    r'f5b6bfd4cd7d88d4ff1990d9bc4a09c44329c50f';
+
+/// Semester summaries, newest first: computed on the device from the
+/// student's completed courses (A4), or the server's `semester_summaries`
+/// rows while no completed courses are stored locally.
 
 @ProviderFor(allSemesterSummaries)
 final allSemesterSummariesProvider = AllSemesterSummariesProvider._();
+
+/// Semester summaries, newest first: computed on the device from the
+/// student's completed courses (A4), or the server's `semester_summaries`
+/// rows while no completed courses are stored locally.
 
 final class AllSemesterSummariesProvider extends $FunctionalProvider<
         AsyncValue<List<SemesterSummary>>,
@@ -102,6 +110,9 @@ final class AllSemesterSummariesProvider extends $FunctionalProvider<
     with
         $FutureModifier<List<SemesterSummary>>,
         $StreamProvider<List<SemesterSummary>> {
+  /// Semester summaries, newest first: computed on the device from the
+  /// student's completed courses (A4), or the server's `semester_summaries`
+  /// rows while no completed courses are stored locally.
   AllSemesterSummariesProvider._()
       : super(
           from: null,
@@ -129,4 +140,4 @@ final class AllSemesterSummariesProvider extends $FunctionalProvider<
 }
 
 String _$allSemesterSummariesHash() =>
-    r'feba9a80c1c5fdbe2f9cecc6a5a75506f26c5f59';
+    r'5640c9d83b4e2b96529e69349b9feba0601f8bcf';
