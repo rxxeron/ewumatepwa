@@ -1,3 +1,6 @@
+import '../../../core/utils/calendar_days.dart';
+import 'package:ewumate/core/utils/normalize.dart';
+import 'package:flutter/material.dart' show DateUtils;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -37,10 +40,30 @@ class DashboardState {
 
 class DashboardController {
   final SupabaseClient supabase = Supabase.instance.client;
-  final DashboardState state = DashboardState();
+  late final DashboardState state;
   final VoidCallback onStateChanged;
 
-  DashboardController({required this.onStateChanged});
+  /// Home as last shown, for this user on this day. Home is rebuilt on every
+  /// switch of the bottom bar; this shows it at once while it recomputes.
+  static ({String userId, DateTime day, DashboardState state})? _last;
+
+  /// True when [state] came from the last visit.
+  late final bool restored;
+
+  DashboardController({required this.onStateChanged}) {
+    final last = restorable(_last, user?.id, DateTime.now());
+    restored = last != null;
+    state = last ?? DashboardState();
+  }
+
+  /// The kept state if it belongs to [userId] and to the day of [now].
+  @visibleForTesting
+  static DashboardState? restorable(
+    ({String userId, DateTime day, DashboardState state})? last,
+    String? userId,
+    DateTime now,
+  ) =>
+      last != null && last.userId == userId && DateUtils.isSameDay(last.day, now) ? last.state : null;
 
   User? get user => supabase.auth.currentUser;
 
@@ -92,6 +115,7 @@ class DashboardController {
       state.semesterCode = code;
       state.semConfig = academicState.toJson();
       state.loadingInit = false;
+      _last = (userId: currentUser.id, day: now, state: state);
 
       // Extract tasks from scheduleData
       final rawTasks = (scheduleData['tasks'] ?? scheduleData['upcoming_tasks']) as List? ?? [];
@@ -187,43 +211,14 @@ class DashboardController {
       }
       endDate ??= today.add(const Duration(days: 14));
 
-      final Set<String> holidayDates = {};
-      for (final ev in holidays) {
-        final dateStr = (ev['event_date'] ?? ev['date'] ?? '').toString();
-        final title = (ev['title'] ?? ev['name'] ?? '').toString().toLowerCase();
-        final isHoliday = ev['is_holiday'] == true ||
-            ev['type']?.toString().toLowerCase() == 'holiday' ||
-            title.contains('holiday') ||
-            title.contains('vacation') ||
-            title.contains('break') ||
-            title.contains('leave') ||
-            title.contains('off day') ||
-            title.contains('day off') ||
-            title.contains('no classes') ||
-            title.contains('university closed') ||
-            title.contains('closed') ||
-            title.contains('eid') ||
-            title.contains('puja');
-        if (isHoliday && dateStr.isNotEmpty) {
-          holidayDates.add(dateStr);
-        }
-      }
+      final calendarDays = CalendarDays.fromEvents(holidays);
+      final Set<String> holidayDates = calendarDays.holidays;
 
       final Map<String, List<Map<String, dynamic>>> exceptionsByCourse = {};
       for (final ex in exceptions) {
-        final course = (ex['course_code'] ?? ex['courseCode'] ?? '').toString().toUpperCase().replaceAll(' ', '');
+        final course = normCourse((ex['course_code'] ?? ex['courseCode'] ?? '').toString());
         exceptionsByCourse.putIfAbsent(course, () => []).add(Map<String, dynamic>.from(ex));
       }
-
-      final Map<String, int> weekdayMap = {
-        'Monday': DateTime.monday,
-        'Tuesday': DateTime.tuesday,
-        'Wednesday': DateTime.wednesday,
-        'Thursday': DateTime.thursday,
-        'Friday': DateTime.friday,
-        'Saturday': DateTime.saturday,
-        'Sunday': DateTime.sunday,
-      };
 
       final DateTime endLimit = endDate.isAfter(today) ? today : endDate;
 
@@ -238,7 +233,7 @@ class DashboardController {
       final List<Map<String, dynamic>> pendingItems = [];
 
       for (final course in progressData) {
-        final courseCode = (course['course_code'] ?? '').toString().toUpperCase().replaceAll(' ', '');
+        final courseCode = normCourse((course['course_code'] ?? '').toString());
         if (courseCode.isEmpty) continue;
 
         final marksData = Map<String, dynamic>.from(course['marks_data'] ?? {});
@@ -246,7 +241,7 @@ class DashboardController {
         final dates = Map<String, dynamic>.from(attendance['dates'] ?? {});
 
         final courseExceptions = exceptionsByCourse[courseCode] ?? [];
-        final Set<String> cancelledDates = {};
+        final Map<String, Set<String>> cancelledDates = {}; // date -> session types, '*' = all
         final List<Map<String, dynamic>> makeups = [];
 
         for (final ex in courseExceptions) {
@@ -254,7 +249,7 @@ class DashboardController {
           final type = ex['type']?.toString();
           if (dateStr != null && dateStr.isNotEmpty) {
             if (type == 'cancel') {
-              cancelledDates.add(dateStr);
+              (cancelledDates[dateStr] ??= {}).add(ExceptionRepository.cancelledSessionType(Map<String, dynamic>.from(ex as Map)) ?? '*');
             } else if (type == 'makeup' || type == 'manual') {
               makeups.add(ex);
             }
@@ -267,7 +262,7 @@ class DashboardController {
           final dayClasses = entry.value;
           if (dayClasses is List) {
             for (final c in dayClasses) {
-              final code = (c['courseCode'] ?? c['course_code'] ?? '').toString().toUpperCase().replaceAll(' ', '');
+              final code = normCourse((c['courseCode'] ?? c['course_code'] ?? '').toString());
               if (code == courseCode) {
                 final startTime = (c['startTime'] ?? c['start_time'] ?? '').toString();
                 final endTime = (c['endTime'] ?? c['end_time'] ?? '').toString();
@@ -284,19 +279,18 @@ class DashboardController {
           }
         }
 
-        final List<int> weekdays = scheduledTemplates.map((t) => weekdayMap[t['day']!]!).toSet().toList();
-
         // 1. Regular sessions up to today
         for (DateTime d = startDate; d.isBefore(endLimit) || d.isAtSameMomentAs(endLimit); d = d.add(const Duration(days: 1))) {
-          if (weekdays.contains(d.weekday)) {
+          if (scheduledTemplates.any((t) => t['day'] == calendarDays.routineDay(d))) {
             final dateStr = DateFormat('yyyy-MM-dd').format(d);
-            if (holidayDates.contains(dateStr) || cancelledDates.contains(dateStr)) continue;
+            if (holidayDates.contains(dateStr) || (cancelledDates[dateStr]?.contains('*') ?? false)) continue;
 
-            final dayName = DateFormat('EEEE').format(d);
+            final dayName = calendarDays.routineDay(d);
             final templates = scheduledTemplates.where((t) => t['day'] == dayName).toList();
 
             for (final temp in templates) {
               final sessionType = CourseUtils.normalizeSessionType(temp['type']?.toString());
+              if (cancelledDates[dateStr]?.contains(sessionType) ?? false) continue;
 
               if (!CourseUtils.isSessionMarked(dates, dateStr, sessionType)) {
                 // If today, check if class period ended
@@ -379,7 +373,7 @@ class DashboardController {
     try {
       final dateStr = item['dateStr'] as String;
       final sessionType = CourseUtils.normalizeSessionType(item['session_type'] as String?);
-      final courseCode = (item['course_code'] as String).toUpperCase().replaceAll(' ', '');
+      final courseCode = normCourse(item['course_code'] as String);
 
       // Fresh lookup from SemesterProgressRepository to avoid stale course_map overwrite
       final progressData = await progress.getSemesterProgressData(
@@ -464,7 +458,7 @@ class DashboardController {
       final Map<String, Map<String, dynamic>> accumulatedCourseUpdates = {};
 
       for (final item in items) {
-        final courseCode = (item['course_code'] as String).toUpperCase().replaceAll(' ', '');
+        final courseCode = normCourse(item['course_code'] as String);
         final dateStr = item['dateStr'] as String;
         final sessionType = CourseUtils.normalizeSessionType(item['session_type'] as String?);
 
@@ -509,14 +503,14 @@ class DashboardController {
         await Future.wait(saveFutures);
 
         for (final pi in state.pendingAttendanceItems) {
-          final pCode = (pi['course_code'] as String).toUpperCase().replaceAll(' ', '');
+          final pCode = normCourse(pi['course_code'] as String);
           if (accumulatedCourseUpdates.containsKey(pCode)) {
             pi['course_map'] = accumulatedCourseUpdates[pCode];
           }
         }
 
         state.pendingAttendanceItems.removeWhere((i) {
-          final cCode = (i['course_code'] as String).toUpperCase().replaceAll(' ', '');
+          final cCode = normCourse(i['course_code'] as String);
           final sType = CourseUtils.normalizeSessionType(i['session_type'] as String?);
           final key = '${cCode}_${i['dateStr']}_$sType';
           return codesDatesAndTypes.contains(key);
@@ -545,12 +539,12 @@ class DashboardController {
     final currentUser = user;
     if (currentUser == null || state.semesterCode.isEmpty) return;
 
-    final targetDateStr = state.lastValidScheduleData?['dateStr'] ?? DateFormat('yyyy-MM-dd').format(DateTime.now());
-    final sessionType = CourseUtils.normalizeSessionType(item.sessionType);
-    final courseCode = item.courseCode.toUpperCase().replaceAll(' ', '');
-
     final container = ProviderScope.containerOf(ref.context, listen: false);
     final progress = ref.read(semesterProgressRepositoryProvider);
+    final targetDateStr = state.lastValidScheduleData?['dateStr'] ?? DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final sessionType = CourseUtils.normalizeSessionType(item.sessionType);
+    final courseCode = normCourse(item.courseCode);
+
     final progressData = await progress.getSemesterProgressData(currentUser.id, state.semesterCode);
     final courseMap = progressData.firstWhere(
       (c) => CourseUtils.areEquivalent(c['course_code'], courseCode),
@@ -636,24 +630,10 @@ class DashboardController {
     }
   }
 
-  Future<void> dismissAdvisingBanner() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('advising_banner_dismissed_${state.semesterCode}', true);
-    state.showAdvisingBanner = false;
-    onStateChanged();
-  }
-
   Future<void> checkPortalSyncGuide() async {
     final prefs = await SharedPreferences.getInstance();
     final hasSeen = prefs.getBool('has_seen_portal_sync_guide_v1') ?? false;
     state.showPortalSyncBanner = !hasSeen;
-    onStateChanged();
-  }
-
-  Future<void> dismissPortalSyncBanner() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('has_seen_portal_sync_guide_v1', true);
-    state.showPortalSyncBanner = false;
     onStateChanged();
   }
 }

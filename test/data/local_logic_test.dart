@@ -101,6 +101,63 @@ void main() {
         isFalse,
       );
     });
+
+    test('pre-advised next/future semester courses never block', () {
+      final biActive = [
+        {
+          'track': 'bi_semester',
+          'current_semester_code': 'fall2026',
+          'next_semester_code': 'spring2027',
+          'grade_submission_start': '2026-12-22',
+        },
+      ];
+      expect(
+        computeRequiresGradeEntry(
+          track: 'bi_semester',
+          activeSemesters: biActive,
+          enrollments: [
+            {'status': 'enrolled', 'grade': null, 'semester_code': 'fall2026'},
+            {'status': 'enrolled', 'grade': null, 'semester_code': 'spring2027'},
+          ],
+          now: DateTime(2026, 11, 23),
+        ),
+        isFalse,
+      );
+      // After fall2026 grades are submitted during submission window, spring2027 still must not block.
+      expect(
+        computeRequiresGradeEntry(
+          track: 'bi_semester',
+          activeSemesters: biActive,
+          enrollments: [
+            {'status': 'completed', 'grade': 'A', 'semester_code': 'fall2026'},
+            {'status': 'enrolled', 'grade': null, 'semester_code': 'spring2027'},
+          ],
+          now: DateTime(2026, 12, 23),
+        ),
+        isFalse,
+      );
+      // After semester switch to spring2027, an unsubmitted fall2026 course DOES block.
+      final switchedActive = [
+        {
+          'track': 'bi_semester',
+          'current_semester_code': 'spring2027',
+          'next_semester_code': 'fall2027',
+          'grade_submission_start': '2027-06-20',
+        },
+      ];
+      expect(
+        computeRequiresGradeEntry(
+          track: 'bi_semester',
+          activeSemesters: switchedActive,
+          enrollments: [
+            {'status': 'enrolled', 'grade': null, 'semester_code': 'fall2026'},
+            {'status': 'enrolled', 'grade': null, 'semester_code': 'spring2027'},
+          ],
+          now: DateTime(2026, 12, 25),
+        ),
+        isTrue,
+      );
+    });
   });
 
   test('normSemester canonical key', () {

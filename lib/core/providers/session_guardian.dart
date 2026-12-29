@@ -98,16 +98,6 @@ class SessionGuardian {
     });
   }
 
-  /// Proactively refresh the session if needed
-  Future<void> refreshNow() async {
-    try {
-      await _client.auth.refreshSession();
-      if (kDebugMode) print('[SessionGuardian] Manual refresh triggered.');
-    } catch (e) {
-      if (kDebugMode) print('[SessionGuardian] Manual refresh failed: $e');
-    }
-  }
-
   void dispose() {
     _subscription?.cancel();
   }

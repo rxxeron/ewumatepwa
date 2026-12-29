@@ -1,14 +1,40 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
+import '../theme/ewu_theme_extension.dart';
+import '../theme/ewu_tokens.dart';
 
-// Improved GlassScaffold with Full Screen Gradient
+/// The app's page: one plain colour, with the back handling every screen shares.
+/// Decides what "back" does on the page below it, for the phone's back button
+/// and for the arrow in the bar. Not a [PopScope]: the page has one already, and
+/// two would both answer.
+class EwuBack extends InheritedWidget {
+  /// Null for the normal way back.
+  final VoidCallback? onBack;
+  const EwuBack({super.key, required this.onBack, required super.child});
+
+  static VoidCallback? of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<EwuBack>()?.onBack;
+
+  @override
+  bool updateShouldNotify(EwuBack old) => old.onBack != onBack;
+}
+
 class FullGradientScaffold extends StatelessWidget {
   final Widget body;
   final PreferredSizeWidget? appBar;
   final Widget? drawer;
   final Widget? bottomNavigationBar;
   final Widget? floatingActionButton;
-  final GlobalKey<ScaffoldState>? scaffoldKey; // Added
+  final GlobalKey<ScaffoldState>? scaffoldKey;
+  final bool autoHandleBack;
+  final VoidCallback? onBackOverride;
+
+  /// Inside another screen (a tab of a hub): no background of its own and no
+  /// back handling; the host screen owns both.
+  final bool embedded;
+
+  static DateTime? _lastBackPressTime;
 
   const FullGradientScaffold({
     super.key,
@@ -17,80 +43,151 @@ class FullGradientScaffold extends StatelessWidget {
     this.drawer,
     this.bottomNavigationBar,
     this.floatingActionButton,
-    this.scaffoldKey, // Added
+    this.scaffoldKey,
+    this.autoHandleBack = true,
+    this.onBackOverride,
+    this.embedded = false,
   });
+
+  static void _showExitSnackBar(BuildContext context) {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    messenger?.removeCurrentSnackBar();
+    messenger?.showSnackBar(
+      SnackBar(
+        content: Row(
+          children: [
+            Icon(Icons.info_outline_rounded,
+                color: context.ewuColors.accent, size: 18),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Press back again to exit EWUmate',
+                style: EwuText.label(context.ewuColors.textPrimary, weight: FontWeight.w500),
+              ),
+            ),
+          ],
+        ),
+        backgroundColor: context.ewuColors.surfaceRaised,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 2),
+        margin: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(
+            color: context.ewuColors.accent.withValues(alpha: 0.2),
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    if (embedded) {
+      return Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: appBar,
+        bottomNavigationBar: bottomNavigationBar,
+        floatingActionButton: floatingActionButton,
+        body: body,
+      );
+    }
+    final colors = context.ewuColors;
+    final onBack = onBackOverride ?? EwuBack.of(context);
     return Stack(
       children: [
-        // 1. Base Gradient Background (Deep Midnight Navy)
-        Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              colors: [
-                Color(0xFF08172E), // Rich Figma Navy
-                Color(0xFF050E1A), // Deep Navy Void
-                Color(0xFF040A14), // Base Dark
-              ],
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-            ),
-          ),
+        // The page colour
+        Positioned.fill(
+          child: ColoredBox(color: colors.bg),
         ),
-        // 2. Luminous Ambient Radial Glow ("Cyan Flow" - matches Figma 15.21.20 & 15.28.30 (5))
-        Positioned(
-          top: -80,
-          left: -60,
-          right: -60,
-          height: 480,
-          child: IgnorePointer(
-            child: Container(
-              decoration: BoxDecoration(
-                gradient: RadialGradient(
-                  center: const Alignment(0.0, -0.25),
-                  radius: 0.95,
-                  colors: [
-                    const Color(0xFF19D9F5).withValues(alpha: 0.18), // EWU Cyan Glow
-                    const Color(0xFF0D47A1).withValues(alpha: 0.12), // Deep Cobalt
-                    Colors.transparent,
-                  ],
-                  stops: const [0.0, 0.55, 1.0],
-                ),
-              ),
-            ),
-          ),
-        ),
-        // 3. Secondary Soft Blue Ambient Glow in lower screen
-        Positioned(
-          bottom: 40,
-          right: -100,
-          width: 360,
-          height: 360,
-          child: IgnorePointer(
-            child: Container(
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(
-                  colors: [
-                    const Color(0xFF1E3A8A).withValues(alpha: 0.14),
-                    Colors.transparent,
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-        // 4. Scaffold on top
-        Scaffold(
-          key: scaffoldKey, // Added
-          backgroundColor: Colors.transparent,
-          appBar: appBar,
-          drawer: drawer,
-          bottomNavigationBar: bottomNavigationBar,
-          floatingActionButton: floatingActionButton,
-          body: body, // Body is transparent, so gradient shows through
-        ),
+        // Scaffold on top with smart back handling
+        () {
+          Widget scaffold = Scaffold(
+            key: scaffoldKey,
+            backgroundColor: Colors.transparent,
+            appBar: appBar,
+            drawer: drawer,
+            bottomNavigationBar: bottomNavigationBar,
+            floatingActionButton: floatingActionButton,
+            body: body,
+          );
+
+          if (autoHandleBack) {
+            return PopScope(
+              canPop: false,
+              onPopInvokedWithResult: (bool didPop, dynamic result) {
+                if (didPop) return;
+
+                if (onBack != null) {
+                  onBack();
+                  return;
+                }
+
+                // 1. If drawer is open on this scaffold or ancestor scaffold, close it
+                if (scaffoldKey?.currentState?.isDrawerOpen == true) {
+                  scaffoldKey?.currentState?.closeDrawer();
+                  return;
+                }
+                final parentScaffold = Scaffold.maybeOf(context);
+                if (parentScaffold?.isDrawerOpen == true) {
+                  parentScaffold?.closeDrawer();
+                  return;
+                }
+
+                // 2. If there are stacked routes to pop, pop it
+                if (context.canPop()) {
+                  context.pop();
+                  return;
+                }
+
+                // 3. Fallback routing based on current path
+                String currentPath = '';
+                try {
+                  currentPath = GoRouterState.of(context).uri.path;
+                } catch (_) {}
+
+                // Auth flow
+                if (currentPath == '/login' || currentPath == '/') {
+                  final now = DateTime.now();
+                  if (_lastBackPressTime != null &&
+                      now.difference(_lastBackPressTime!) < const Duration(seconds: 2)) {
+                    SystemNavigator.pop();
+                  } else {
+                    _lastBackPressTime = now;
+                    _showExitSnackBar(context);
+                  }
+                  return;
+                }
+
+                if (currentPath == '/register' ||
+                    currentPath == '/forgot-password' ||
+                    currentPath == '/reset-password') {
+                  context.go('/login');
+                  return;
+                }
+
+                // Dashboard / Home root: double-tap to exit
+                if (currentPath == '/dashboard' || currentPath.isEmpty) {
+                  final now = DateTime.now();
+                  if (_lastBackPressTime != null &&
+                      now.difference(_lastBackPressTime!) < const Duration(seconds: 2)) {
+                    SystemNavigator.pop();
+                  } else {
+                    _lastBackPressTime = now;
+                    _showExitSnackBar(context);
+                  }
+                  return;
+                }
+
+                // For all other secondary tabs/pages without pop history, return to Dashboard
+                context.go('/dashboard');
+              },
+              child: scaffold,
+            );
+          }
+
+          return scaffold;
+        }(),
       ],
     );
   }
@@ -105,6 +202,7 @@ class GlassContainer extends StatelessWidget {
   final double blur;
   final double opacity;
   final double borderRadius;
+  final double borderWidth;
   final Color? borderColor;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress; // Added support
@@ -117,9 +215,11 @@ class GlassContainer extends StatelessWidget {
     this.height,
     this.padding = const EdgeInsets.all(16),
     this.margin,
-    this.blur = 0, // was 10: backdrop blur per card was the main scroll cost
+    // Default 0: a backdrop blur per card was the main cost of scrolling lists.
+    this.blur = 0,
     this.opacity = 0.1,
     this.borderRadius = 20,
+    this.borderWidth = 1.0,
     this.borderColor,
     this.color,
     this.onTap,
@@ -128,34 +228,27 @@ class GlassContainer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final surface = Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        // A plain card, unless the screen gave it a tint of its own.
+        color: color == null ? context.ewuColors.surface : color!.withValues(alpha: opacity),
+        borderRadius: BorderRadius.circular(borderRadius),
+        border: borderColor == null ? null : Border.all(color: borderColor!, width: borderWidth),
+      ),
+      child: child,
+    );
+
     Widget content = Container(
       margin: margin,
       width: width,
       height: height,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(borderRadius),
-        // No BackdropFilter when not blurring: on web each one is an expensive layer.
-        child: _maybeBlur(Container(
-            padding: padding,
-            decoration: BoxDecoration(
-              color: (color ?? Colors.white).withValues(alpha: opacity),
-              borderRadius: BorderRadius.circular(borderRadius),
-              border: Border.all(
-                color: borderColor ?? Colors.white.withValues(alpha: 0.2),
-                width: 1.0,
-              ),
-              gradient: LinearGradient(
-                colors: [
-                  (color ?? Colors.white).withValues(alpha: opacity + 0.05),
-                  (color ?? Colors.white).withValues(alpha: opacity),
-                ],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-            ),
-            child: child,
-          ),
-        ),
+        // No BackdropFilter at all when not blurring: even sigma 0 costs an offscreen layer.
+        child: blur > 0
+            ? BackdropFilter(filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur), child: surface)
+            : surface,
       ),
     );
 
@@ -168,8 +261,4 @@ class GlassContainer extends StatelessWidget {
     }
     return content;
   }
-
-  Widget _maybeBlur(Widget surface) => blur > 0
-      ? BackdropFilter(filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur), child: surface)
-      : surface;
 }

@@ -5,7 +5,7 @@ import '../../theme/ewu_tokens.dart';
 enum EwuBadgeVariant { filled, outline, subtle }
 typedef EwuBadgeType = EwuBadgeVariant;
 
-/// High-contrast status, room, and category badge component for fast scanning.
+/// A short status in plain coloured text. Only [EwuBadgeVariant.filled] has a fill.
 class EwuBadge extends StatelessWidget {
   final String label;
   final Color? color;
@@ -59,29 +59,24 @@ class EwuBadge extends StatelessWidget {
 
     final Color bg;
     final Color fg;
-    final Color border;
 
     switch (variant) {
       case EwuBadgeVariant.filled:
         bg = baseColor;
-        fg = colors.isDark ? colors.bg : colors.surface;
-        border = Colors.transparent;
+        fg = colors.onAccent;
       case EwuBadgeVariant.outline:
         bg = Colors.transparent;
         fg = baseColor;
-        border = baseColor.withValues(alpha: 0.35);
       case EwuBadgeVariant.subtle:
-        bg = baseColor.withValues(alpha: colors.isDark ? 0.14 : 0.10);
+        bg = Colors.transparent;
         fg = baseColor;
-        border = baseColor.withValues(alpha: colors.isDark ? 0.26 : 0.22);
     }
 
     return Container(
-      padding: padding,
+      padding: variant == EwuBadgeVariant.filled ? padding : const EdgeInsets.symmetric(vertical: 2),
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(EwuRadius.chip),
-        border: Border.all(color: border, width: 1),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,

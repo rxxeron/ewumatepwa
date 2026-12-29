@@ -7,7 +7,6 @@ import '../data/sync/scope_catalog.dart';
 import '../models/faculty.dart';
 import '../models/course_section.dart';
 import '../providers/supabase_provider.dart';
-import '../data/repos/local_queries.dart';
 
 part 'faculty_repository.g.dart';
 
@@ -33,13 +32,12 @@ class FacultyRepository {
   }
 
   Future<List<Faculty>> getAllFaculty() async {
-    // Local copy (scope `faculty`); the server only before its first pull.
+    final local = await _db.getRows('faculty_master');
+    if (local.isNotEmpty) return _parse(local);
+    // First launch, directory not synced yet.
     try {
-      return _parse(await LocalQueries(_db).rowsOrServer(
-        'faculty_master',
-        scope: 'faculty',
-        server: () => _supabase.from('faculty_master').select(_columns).order('full_name', ascending: true),
-      ));
+      final data = await _supabase.from('faculty_master').select(_columns).order('full_name', ascending: true);
+      return _parse((data as List).map((e) => Map<String, dynamic>.from(e as Map)));
     } catch (e) {
       if (kDebugMode) debugPrint('Failed to fetch faculty directory: $e');
       return [];
@@ -97,11 +95,6 @@ class FacultyRepository {
 @riverpod
 FacultyRepository facultyRepository(Ref ref) {
   return FacultyRepository(ref.watch(supabaseClientProvider), ref.watch(appDatabaseProvider));
-}
-
-@riverpod
-Future<List<Faculty>> allFaculty(Ref ref) {
-  return ref.watch(facultyRepositoryProvider).getAllFaculty();
 }
 
 @riverpod

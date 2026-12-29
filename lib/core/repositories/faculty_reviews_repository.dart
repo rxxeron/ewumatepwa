@@ -67,6 +67,16 @@ class FacultyReviewsRepository {
     return _parse(rows);
   }
 
+  /// The average of the approved reviews of every teacher who has any, and how
+  /// many there are.
+  Future<Map<String, ({double average, int count})>> averageRatings() async {
+    final all = <String, List<double>>{};
+    for (final r in _parse((await _db.getRows('faculty_reviews')).where((r) => r['status'] == 'approved'))) {
+      all.putIfAbsent(r.facultyInitials.trim(), () => []).add(r.averageRating);
+    }
+    return all.map((k, v) => MapEntry(k, (average: v.reduce((a, b) => a + b) / v.length, count: v.length)));
+  }
+
   Future<List<Map<String, dynamic>>> _myRows() async {
     final uid = _supabase.auth.currentUser?.id;
     if (uid == null) return const [];
@@ -74,14 +84,6 @@ class FacultyReviewsRepository {
   }
 
   // Current user's review for this faculty and course (if any)
-  Future<FacultyReview?> getUserReview({required String initials, required String courseCode}) async {
-    final i = initials.trim().toUpperCase();
-    final c = courseCode.trim().toUpperCase();
-    final row = (await _myRows())
-        .where((r) => '${r['faculty_initials']}'.trim().toUpperCase() == i && '${r['course_code']}'.trim().toUpperCase() == c)
-        .firstOrNull;
-    return row == null ? null : _parse([row]).firstOrNull;
-  }
 
   // All of the current user's reviews for this faculty member
   Future<List<FacultyReview>> getUserReviewsForFaculty(String initials) async {
@@ -162,15 +164,4 @@ class FacultyReviewsRepository {
   }
 
   // Delete own review
-  Future<void> deleteReview(String reviewId) async {
-    final user = _supabase.auth.currentUser;
-    if (user == null) return;
-
-    await _supabase
-        .from('faculty_reviews')
-        .delete()
-        .eq('id', reviewId)
-        .eq('user_id', user.id);
-    SyncSignals.instance.request(reason: 'review deleted');
-  }
 }

@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import '../theme/ewu_theme_extension.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/data_providers.dart';
 import '../data/db/app_database.dart';
 import '../data/sync/sync_signals.dart';
 import '../data/sync/sync_status.dart';
+import '../theme/app_colors.dart';
 
 /// Small honest-freshness pill: invisible when everything is synced; otherwise
 /// "Offline · synced 3 h ago", "2 changes waiting", "Sync issue". Never blocks content.
@@ -18,20 +20,20 @@ class SyncStatusChip extends ConsumerWidget {
     final synced = s.lastSyncedAt == null ? '' : ' · synced ${formatAgo(s.lastSyncedAt)}';
 
     final (IconData icon, Color color, String text) = switch (s) {
-      SyncStatus(failed: > 0) => (Icons.error_outline_rounded, Colors.orangeAccent, 'Sync issue · tap'),
+      SyncStatus(failed: > 0) => (Icons.error_outline_rounded, context.ewuColors.warning, 'Sync issue · tap'),
       SyncStatus(online: false) => (
           Icons.cloud_off_rounded,
-          Colors.white70,
+          context.ewuColors.textSecondary,
           s.pending > 0
               ? 'Offline · ${s.pending} change${s.pending == 1 ? '' : 's'} waiting'
               : 'Offline$synced'
         ),
       SyncStatus(pending: > 0) => (
           Icons.cloud_upload_outlined,
-          Colors.white70,
+          context.ewuColors.textSecondary,
           '${s.pending} change${s.pending == 1 ? '' : 's'} waiting'
         ),
-      _ => (Icons.sync_problem_rounded, Colors.white70, 'Couldn\'t refresh$synced'),
+      _ => (Icons.sync_problem_rounded, context.ewuColors.textSecondary, 'Couldn\'t refresh$synced'),
     };
 
     return Semantics(
@@ -42,9 +44,8 @@ class SyncStatusChip extends ConsumerWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
           decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.08),
+            color: context.ewuColors.textPrimary.withValues(alpha: 0.08),
             borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: color.withValues(alpha: 0.35)),
           ),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             if (s.syncing)
@@ -55,7 +56,7 @@ class SyncStatusChip extends ConsumerWidget {
             Flexible(
               child: Text(text,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: color, fontSize: 11.5, fontWeight: FontWeight.w600)),
+                  style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w600)),
             ),
           ]),
         ),
@@ -68,7 +69,7 @@ class SyncStatusChip extends ConsumerWidget {
 Future<void> showSyncIssues(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
-    backgroundColor: const Color(0xFF14161C),
+    backgroundColor: AppColors.surfaceElevated,
     shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
     builder: (_) => const _SyncIssuesSheet(),
   );
@@ -97,26 +98,26 @@ class _SyncIssuesSheet extends ConsumerWidget {
           builder: (context, snap) {
             final items = snap.data ?? const <OutboxEntry>[];
             return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('Sync issues',
-                  style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+              Text('Sync issues',
+                  style: TextStyle(color: context.ewuColors.textPrimary, fontSize: 18, fontWeight: FontWeight.bold)),
               const SizedBox(height: 4),
-              const Text('These changes were undone on this phone because the server refused them.',
-                  style: TextStyle(color: Colors.white60, fontSize: 13)),
+              Text('These changes were undone on this phone because the server refused them.',
+                  style: TextStyle(color: context.ewuColors.textSecondary, fontSize: 13)),
               const SizedBox(height: 12),
               if (items.isEmpty)
-                const Padding(
+                Padding(
                   padding: EdgeInsets.symmetric(vertical: 16),
-                  child: Text('Nothing here.', style: TextStyle(color: Colors.white54)),
+                  child: Text('Nothing here.', style: TextStyle(color: context.ewuColors.textMuted)),
                 ),
               for (final e in items)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.undo_rounded, color: Colors.orangeAccent),
-                  title: Text(e.label ?? 'Change', style: const TextStyle(color: Colors.white)),
-                  subtitle: Text(explain(e.lastError), style: const TextStyle(color: Colors.white60)),
+                  leading: Icon(Icons.undo_rounded, color: context.ewuColors.warning),
+                  title: Text(e.label ?? 'Change', style: TextStyle(color: context.ewuColors.textPrimary)),
+                  subtitle: Text(explain(e.lastError), style: TextStyle(color: context.ewuColors.textSecondary)),
                   trailing: IconButton(
                     tooltip: 'Dismiss',
-                    icon: const Icon(Icons.close_rounded, color: Colors.white54),
+                    icon: Icon(Icons.close_rounded, color: context.ewuColors.textMuted),
                     onPressed: () => outbox.dismissFailed(e.id),
                   ),
                 ),

@@ -1,12 +1,17 @@
-import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../../features/academics/academics_screen.dart';
+import 'storage_image.dart';
+import '../theme/ewu_theme_extension.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../theme/app_colors.dart';
-import '../repositories/auth_repository.dart';
 import '../data/sign_out.dart';
+import '../repositories/auth_repository.dart';
 import '../repositories/profile_repository.dart';
+import 'playstore_review_dialog.dart';
+import '../../features/advising/advising_routes.dart';
 
 class AppDrawer extends ConsumerWidget {
   const AppDrawer({super.key});
@@ -20,20 +25,7 @@ class AppDrawer extends ConsumerWidget {
       backgroundColor: Colors.transparent,
       elevation: 0,
       child: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            colors: [
-              Color(0xFF091A33),
-              Color(0xFF061224),
-              Color(0xFF040A14),
-            ],
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-          ),
-          border: Border(
-            right: BorderSide(color: Colors.white10, width: 1),
-          ),
-        ),
+        color: context.ewuColors.surface,
         child: SafeArea(
           child: Column(
             children: [
@@ -50,42 +42,15 @@ class AppDrawer extends ConsumerWidget {
                         user?.userMetadata?['avatar_url'] ??
                         user?.userMetadata?['photoURL'];
 
-                    return Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: AppColors.surfaceNavyBlue.withValues(alpha: 0.7),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-                      ),
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
                       child: Row(
                         children: [
-                          Container(
-                            width: 52,
-                            height: 52,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              gradient: const LinearGradient(
-                                colors: [AppColors.primaryCyan, AppColors.secondarySoftBlue],
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: AppColors.primaryCyan.withValues(alpha: 0.25),
-                                  blurRadius: 10,
-                                ),
-                              ],
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.all(2.0),
-                              child: CircleAvatar(
-                                backgroundColor: AppColors.primaryNavy,
-                                backgroundImage: (photoURL != null && photoURL.isNotEmpty)
-                                    ? CachedNetworkImageProvider(photoURL)
-                                    : null,
-                                child: (photoURL == null || photoURL.isEmpty)
-                                    ? const Icon(Icons.person, color: AppColors.secondaryText, size: 26)
-                                    : null,
-                              ),
-                            ),
+                          StorageAvatar(
+                            source: photoURL?.toString(),
+                            radius: 24,
+                            backgroundColor: context.ewuColors.accentTint,
+                            placeholder: Icon(Icons.person, color: context.ewuColors.accent, size: 24),
                           ),
                           const SizedBox(width: 14),
                           Expanded(
@@ -95,7 +60,7 @@ class AppDrawer extends ConsumerWidget {
                                 Text(
                                   displayName,
                                   style: GoogleFonts.sora(
-                                    color: Colors.white,
+                                    color: context.ewuColors.textPrimary,
                                     fontWeight: FontWeight.bold,
                                     fontSize: 16,
                                   ),
@@ -104,41 +69,11 @@ class AppDrawer extends ConsumerWidget {
                                 const SizedBox(height: 2),
                                 Text(
                                   user?.email ?? "",
-                                  style: GoogleFonts.sora(
+                                  style: GoogleFonts.inter(
                                     color: AppColors.secondaryText,
-                                    fontSize: 11,
+                                    fontSize: 12,
                                   ),
                                   overflow: TextOverflow.ellipsis,
-                                ),
-                                const SizedBox(height: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF10B981).withValues(alpha: 0.15),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Container(
-                                        width: 5,
-                                        height: 5,
-                                        decoration: const BoxDecoration(
-                                          color: Color(0xFF10B981),
-                                          shape: BoxShape.circle,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 5),
-                                      Text(
-                                        "Active Student",
-                                        style: GoogleFonts.sora(
-                                          color: const Color(0xFF10B981),
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
                                 ),
                               ],
                             ),
@@ -147,7 +82,7 @@ class AppDrawer extends ConsumerWidget {
                       ),
                     );
                   },
-                  loading: () => const Center(
+                  loading: () => Center(
                     child: Padding(
                       padding: EdgeInsets.all(20),
                       child: CircularProgressIndicator(color: AppColors.primaryCyan),
@@ -170,7 +105,6 @@ class AppDrawer extends ConsumerWidget {
                     return ListView(
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
                       children: [
-                        _buildSectionHeader("MAIN NAVIGATION"),
                         _buildDrawerItem(
                           context: context,
                           icon: Icons.dashboard_rounded,
@@ -197,7 +131,7 @@ class AppDrawer extends ConsumerWidget {
                         ),
 
                         const SizedBox(height: 12),
-                        _buildSectionHeader("ACADEMICS"),
+                        _buildSectionHeader("Academics"),
                         _buildDrawerItem(
                           context: context,
                           icon: Icons.search_rounded,
@@ -209,26 +143,26 @@ class AppDrawer extends ConsumerWidget {
                         _buildDrawerItem(
                           context: context,
                           icon: Icons.event_note_rounded,
-                          title: "Pre-Advising",
-                          route: '/advising',
+                          title: "Advising Sniper",
+                          route: AdvisingHub.path,
                           currentPath: currentPath,
-                          onTap: () => context.push('/advising'),
+                          onTap: () => context.push(AdvisingHub.path),
                         ),
                         _buildDrawerItem(
                           context: context,
                           icon: Icons.bar_chart_rounded,
                           title: "Degree Progress",
-                          route: '/degree-progress',
+                          route: AcademicsRoutes.tab(AcademicsTab.degree),
                           currentPath: currentPath,
-                          onTap: () => context.push('/degree-progress'),
+                          onTap: () => context.push(AcademicsRoutes.tab(AcademicsTab.degree)),
                         ),
                         _buildDrawerItem(
                           context: context,
                           icon: Icons.insights_rounded,
-                          title: "Semester Summary",
-                          route: '/semester-summary',
+                          title: "Results & Goals",
+                          route: AcademicsRoutes.tab(AcademicsTab.results),
                           currentPath: currentPath,
-                          onTap: () => context.push('/semester-summary'),
+                          onTap: () => context.push(AcademicsRoutes.tab(AcademicsTab.results)),
                         ),
                         _buildDrawerItem(
                           context: context,
@@ -240,14 +174,13 @@ class AppDrawer extends ConsumerWidget {
                         ),
 
                         const SizedBox(height: 12),
-                        _buildSectionHeader("SERVICES & UTILITIES"),
+                        _buildSectionHeader("Services"),
                         _buildDrawerItem(
                           context: context,
                           icon: Icons.cloud_sync_rounded,
                           title: "Portal Sync",
-                          route: '/portal-sync',
                           currentPath: currentPath,
-                          onTap: () => context.push('/portal-sync'),
+                          onTap: () => context.push(AdvisingHub.tab(AdvisingHubTab.portal)),
                         ),
                         _buildDrawerItem(
                           context: context,
@@ -263,7 +196,6 @@ class AppDrawer extends ConsumerWidget {
                           title: "Faculty Reviews",
                           route: '/services/faculty-directory',
                           currentPath: currentPath,
-                          badge: "NEW",
                           onTap: () => context.push('/services/faculty-directory'),
                         ),
                         _buildDrawerItem(
@@ -276,19 +208,19 @@ class AppDrawer extends ConsumerWidget {
                         ),
                         _buildDrawerItem(
                           context: context,
-                          icon: Icons.play_circle_outline_rounded,
-                          title: "Video Tutorials",
-                          route: '/tutorials',
+                          icon: Icons.description_outlined,
+                          title: "Faculty List",
+                          route: '/services/faculty-list',
                           currentPath: currentPath,
-                          onTap: () => context.push('/tutorials'),
+                          onTap: () => context.push('/services/faculty-list'),
                         ),
                         _buildDrawerItem(
                           context: context,
-                          icon: Icons.auto_stories_rounded,
-                          title: "Feature Walkthrough",
-                          route: '/onboarding/welcome-tour',
+                          icon: Icons.play_circle_outline_rounded,
+                          title: "Help & Tutorials",
+                          route: '/tutorials',
                           currentPath: currentPath,
-                          onTap: () => context.push('/onboarding/welcome-tour'),
+                          onTap: () => context.push('/tutorials'),
                         ),
                         _buildDrawerItem(
                           context: context,
@@ -298,27 +230,41 @@ class AppDrawer extends ConsumerWidget {
                           currentPath: currentPath,
                           onTap: () => context.push('/feedback'),
                         ),
+                        if (!kIsWeb) _buildDrawerItem(
+                          context: context,
+                          icon: Icons.star_rate_rounded,
+                          title: "Rate on Google Play",
+                          route: '',
+                          currentPath: currentPath,
+                          onTap: () {
+                            Navigator.pop(context);
+                            PlayStoreReviewDialog.openPlayStore(context);
+                          },
+                        ),
 
                         const SizedBox(height: 16),
-                        Divider(color: Colors.white.withValues(alpha: 0.08)),
+                        Divider(color: context.ewuColors.textPrimary.withValues(alpha: 0.08)),
                         const SizedBox(height: 8),
 
                         // Logout Action
-                        Container(
-                          margin: const EdgeInsets.only(bottom: 8),
-                          decoration: BoxDecoration(
-                            color: Colors.redAccent.withValues(alpha: 0.08),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Material(
+                          // Material (not a coloured DecoratedBox) so the ListTile's
+                          // ink splash is visible and Flutter's assertion doesn't fire.
+                          color: context.ewuColors.errorTint,
+                          clipBehavior: Clip.antiAlias,
+                          shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: Colors.redAccent.withValues(alpha: 0.2)),
                           ),
                           child: ListTile(
                             dense: true,
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                            leading: const Icon(Icons.logout_rounded, color: Colors.redAccent, size: 20),
+                            leading: Icon(Icons.logout_rounded, color: context.ewuColors.error, size: 20),
                             title: Text(
                               "Logout",
-                              style: GoogleFonts.sora(
-                                color: Colors.redAccent,
+                              style: GoogleFonts.inter(
+                                color: context.ewuColors.error,
                                 fontWeight: FontWeight.w700,
                                 fontSize: 13,
                               ),
@@ -328,6 +274,7 @@ class AppDrawer extends ConsumerWidget {
                                 context.go('/login');
                               }
                             },
+                          ),
                           ),
                         ),
                       ],
@@ -340,10 +287,10 @@ class AppDrawer extends ConsumerWidget {
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 child: Text(
-                  "EWUmate v2.0 • Built for EWU Students",
-                  style: GoogleFonts.sora(
-                    color: AppColors.secondaryText.withValues(alpha: 0.5),
-                    fontSize: 10,
+                  'EWUmate 1.3 · Built for EWU students',
+                  style: GoogleFonts.inter(
+                    color: context.ewuColors.textMuted,
+                    fontSize: 12,
                     fontWeight: FontWeight.w500,
                   ),
                 ),
@@ -360,11 +307,10 @@ class AppDrawer extends ConsumerWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       child: Text(
         title,
-        style: GoogleFonts.sora(
-          fontSize: 10,
-          fontWeight: FontWeight.w700,
-          color: AppColors.secondaryText.withValues(alpha: 0.6),
-          letterSpacing: 1.2,
+        style: GoogleFonts.inter(
+          fontSize: 12,
+          fontWeight: FontWeight.w500,
+          color: AppColors.mutedText,
         ),
       ),
     );
@@ -388,18 +334,15 @@ class AppDrawer extends ConsumerWidget {
       margin: const EdgeInsets.only(bottom: 4),
       decoration: BoxDecoration(
         color: isActive
-            ? AppColors.primaryCyan.withValues(alpha: 0.10)
+            ? context.ewuColors.accentTint
             : Colors.transparent,
         borderRadius: BorderRadius.circular(12),
-        border: isActive
-            ? Border.all(color: AppColors.primaryCyan.withValues(alpha: 0.28), width: 1)
-            : null,
       ),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
-          hoverColor: AppColors.surfaceNavyBlue.withValues(alpha: 0.5),
+          hoverColor: AppColors.surfaceNavyBlue,
           splashColor: AppColors.primaryCyan.withValues(alpha: 0.12),
           onTap: () {
             if (context.mounted) {
@@ -436,8 +379,8 @@ class AppDrawer extends ConsumerWidget {
                 Expanded(
                   child: Text(
                     title,
-                    style: GoogleFonts.sora(
-                      color: isActive ? Colors.white : Colors.white.withValues(alpha: 0.88),
+                    style: GoogleFonts.inter(
+                      color: isActive ? context.ewuColors.textPrimary : context.ewuColors.textPrimary.withValues(alpha: 0.88),
                       fontSize: 13,
                       fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
                     ),
@@ -449,13 +392,12 @@ class AppDrawer extends ConsumerWidget {
                     decoration: BoxDecoration(
                       color: AppColors.primaryCyan.withValues(alpha: 0.2),
                       borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: AppColors.primaryCyan.withValues(alpha: 0.4), width: 0.8),
                     ),
                     child: Text(
                       badge,
-                      style: GoogleFonts.sora(
+                      style: GoogleFonts.inter(
                         color: AppColors.primaryCyan,
-                        fontSize: 9,
+                        fontSize: 12,
                         fontWeight: FontWeight.bold,
                         letterSpacing: 0.5,
                       ),
@@ -467,7 +409,7 @@ class AppDrawer extends ConsumerWidget {
                   Icons.chevron_right_rounded,
                   color: isActive
                       ? AppColors.primaryCyan
-                      : Colors.white.withValues(alpha: 0.18),
+                      : context.ewuColors.textPrimary.withValues(alpha: 0.18),
                   size: 16,
                 ),
               ],

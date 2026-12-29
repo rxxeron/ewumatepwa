@@ -7,52 +7,14 @@ import '../../../../core/repositories/profile_repository.dart';
 import '../../../../core/repositories/auth_repository.dart';
 import '../../../../core/providers/academic_providers.dart';
 import '../../../../core/models/course_metadata.dart';
+import '../../../../core/utils/course_utils.dart';
 
 final courseSearchQueryProvider = StateProvider<String>((ref) => '');
 
 final courseBrowserTabProvider = StateProvider<String>((ref) => 'available');
 
-class CourseBrowserFilter {
-  final String? faculty;
-  final String? credits;
-  final List<String> days;
-
-  CourseBrowserFilter({
-    this.faculty,
-    this.credits,
-    this.days = const [],
-  });
-
-  CourseBrowserFilter copyWith({
-    String? faculty,
-    String? credits,
-    List<String>? days,
-    bool clearFaculty = false,
-    bool clearCredits = false,
-  }) {
-    return CourseBrowserFilter(
-      faculty: clearFaculty ? null : (faculty ?? this.faculty),
-      credits: clearCredits ? null : (credits ?? this.credits),
-      days: days ?? this.days,
-    );
-  }
-
-  bool get isEmpty => faculty == null && credits == null && days.isEmpty;
-}
-
-final courseBrowserFilterProvider = StateProvider<CourseBrowserFilter>((ref) => CourseBrowserFilter());
-
-final courseSearchResultProvider = FutureProvider<List<CourseMetadata>>((ref) async {
-  final query = ref.watch(courseSearchQueryProvider).trim();
-  final repo = ref.watch(courseRepositoryProvider);
-  
-  if (query.isEmpty) return [];
-  final isValid = query.length >= 3 || 
-      (query.length == 2 && ['CE', 'CS'].contains(query.toUpperCase()));
-  if (!isValid) return [];
-
-  return repo.searchCourses(query);
-});
+/// "3.0" to show only courses of that many credits; null for all.
+final courseBrowserFilterProvider = StateProvider<String?>((ref) => null);
 
 enum SemesterScope { active, upcoming }
 
@@ -133,30 +95,30 @@ final browserAvailableCoursesProvider = FutureProvider<List<CourseMetadata>>((re
   return allCourses.where((course) => !completedCourseCodes.contains(course.code.toUpperCase())).toList();
 });
 
-final filteredAvailableCoursesProvider = Provider<AsyncValue<List<CourseMetadata>>>((ref) {
-  final availableAsync = ref.watch(browserAvailableCoursesProvider);
-  final filter = ref.watch(courseBrowserFilterProvider);
+/// Courses open in the selected semester that match the search and the credits.
+/// A search also finds courses the student already passed.
+final availableCoursesProvider = FutureProvider<List<CourseMetadata>>((ref) async {
+  final query = ref.watch(courseSearchQueryProvider).trim();
+  final credits = double.tryParse(ref.watch(courseBrowserFilterProvider) ?? '');
+  final found = query.length > 1
+      ? await ref.watch(courseRepositoryProvider).searchCourses(query)
+      : await ref.watch(browserAvailableCoursesProvider.future);
+  return [for (final c in found) if (credits == null || c.creditVal == credits) c];
+});
 
-  if (filter.isEmpty) return availableAsync;
-
-  return availableAsync.whenData((courses) {
-    return courses.where((course) {
-      // 1. Filter by Credits
-      if (filter.credits != null && filter.credits!.isNotEmpty) {
-        if (course.creditVal.toString() != filter.credits && 
-            !course.creditVal.toString().startsWith(filter.credits!)) {
-          return false;
-        }
-      }
-      
-      // Note: Faculty and Day filtering often requires reaching into Sections,
-      // but for the high-level Metadata list, we primarily filter by what's available in the table.
-      // If we need deep section filtering, we'd need to fetch sections for all courses first (expensive).
-      // For now, we'll implement Metadata-level filtering.
-      
-      return true;
-    }).toList();
-  });
+/// The student's own courses of the selected semester that match the search.
+final takenCoursesProvider = FutureProvider<List<CourseMetadata>>((ref) async {
+  final codes = await ref.watch(userEnrollmentsProvider.future);
+  final query = ref.watch(courseSearchQueryProvider).trim().toUpperCase();
+  final all = await ref.watch(allCoursesProvider.future);
+  return [
+    for (final code in codes)
+      // A course the catalog does not have (yet) still shows, under its code.
+      if (all.where((m) => CourseUtils.areEquivalent(m.code, code)).firstOrNull ??
+              CourseMetadata(code: code, name: CourseUtils.getCourseTitle(code), creditVal: 3)
+          case final m when query.isEmpty || m.code.toUpperCase().contains(query) || m.name.toUpperCase().contains(query))
+        m,
+  ];
 });
 
 /// The user's enrollments in the selected semester with section time/room/faculty,
@@ -185,10 +147,13 @@ final userEnrollmentDetailsProvider = FutureProvider<List<Map<String, dynamic>>>
     if (sec == null) continue;
     enr['faculty_initial'] = sec['faculty_initials'];
     final sched = sec['schedule_data'];
-    if (sched is List && sched.isNotEmpty && sched.first is Map) {
-      final first = sched.first as Map;
-      enr['time'] = first['time'] ?? '${first['start_time']}-${first['end_time']}';
-      enr['room'] = first['room'];
+    if (sched is List && sched.isNotEmpty) {
+      // "R 10:10 AM-11:40 AM, ...": what the clash check reads.
+      enr['timing'] = [
+        for (final s in sched.whereType<Map>())
+          '${s['day'] ?? ''} ${s['startTime'] ?? s['start_time'] ?? ''}-${s['endTime'] ?? s['end_time'] ?? ''}',
+      ].join(', ');
+      enr['room'] = (sched.first as Map)['room'];
     }
   }
   return enrollments;

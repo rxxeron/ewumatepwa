@@ -21,7 +21,6 @@ import '../auth/auth_providers.dart';
 import '../tasks/presentation/widgets/add_task_bottom_sheet.dart';
 import 'controllers/dashboard_controller.dart';
 import 'dashboard_logic.dart';
-import 'pwa_install_banner.dart';
 import 'widgets/dashboard_banner_tray.dart';
 import 'widgets/dashboard_exam_timeline.dart';
 import 'widgets/dashboard_header.dart';
@@ -29,7 +28,10 @@ import 'widgets/dashboard_overdue_checkpoint.dart';
 import 'widgets/dashboard_schedule_timeline.dart';
 import 'widgets/dashboard_tasks_preview.dart';
 import 'widgets/pending_attendance_widget.dart';
-import 'widgets/remote_promo_banner.dart';
+import 'widgets/attendance_sync_card.dart';
+import '../../core/announcements/announcement_host.dart';
+import '../../core/widgets/ewu_campus.dart';
+import 'package:flutter/foundation.dart';
 
 /// Clean, modularized DashboardScreen (<250 lines).
 /// Delegates data mutations, caching, and background jobs to [DashboardController].
@@ -59,8 +61,20 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     });
     _showDashboardTutorial();
 
-    // Local recompute only ("next class" moves with time); no network involved.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      // A browser only asks after a tap: see the banner.
+      if (mounted && !kIsWeb) {
+        ref.read(fcmServiceProvider).promptNotificationPermission(context: context, showSettingsDialog: false);
+      }
+    });
+
+    // Local recompute only (time moves on: "next class"); no network involved any more.
     _refreshTimer = Timer.periodic(const Duration(minutes: 5), (_) {
+      if (mounted) _controller.refreshDashboard(ref: ref, isSilent: true);
+    });
+
+    // Coming back after a class (or from its attendance prompt): list it right away.
+    _lifecycle = AppLifecycleListener(onResume: () {
       if (mounted) _controller.refreshDashboard(ref: ref, isSilent: true);
     });
 
@@ -80,12 +94,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     });
   }
 
+  AppLifecycleListener? _lifecycle;
   StreamSubscription<dynamic>? _dataChanges;
   Timer? _changeDebounce;
 
   @override
   void dispose() {
     _refreshTimer?.cancel();
+    _lifecycle?.dispose();
     _changeDebounce?.cancel();
     _dataChanges?.cancel();
     super.dispose();
@@ -102,7 +118,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         final pending = fcmService.pendingAction;
         if (pending != null) {
           debugPrint("[FCM] Executing pending notification click inside stable Dashboard Screen");
-          fcmService.showNotificationPopup(pending.title, pending.body, pending.url);
+          fcmService.showNotificationPopup(pending.title, pending.body, pending.url, pending.imageUrl);
           fcmService.clearPendingAction();
         }
       }
@@ -120,24 +136,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     });
   }
 
-  void _showTaskEditor(Map<String, dynamic> item) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) => Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.of(context).viewInsets.bottom,
-        ),
-        child: AddTaskBottomSheet(
-          existingTask: Task.fromJson(item),
-        ),
-      ),
-    ).then((result) {
-      if (result == true && mounted) {
-        _controller.refreshDashboard(ref: ref);
-      }
-    });
+  Future<void> _showTaskEditor(Map<String, dynamic> item) async {
+    final saved = await showTaskSheet(context, task: Task.fromJson(item));
+    if (saved == true && mounted) _controller.refreshDashboard(ref: ref);
   }
 
   Future<void> _markAttendanceForNextClass(ScheduleItem item) async {
@@ -147,7 +148,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Attended ${item.courseCode} (${item.sessionType})!', style: GoogleFonts.sora()),
-            backgroundColor: const Color(0xFF10B981),
+            backgroundColor: context.ewuColors.success,
           ),
         );
       }
@@ -156,7 +157,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Could not mark attendance: $e', style: GoogleFonts.sora()),
-            backgroundColor: const Color(0xFFF43F5E),
+            backgroundColor: context.ewuColors.error,
           ),
         );
       }
@@ -170,7 +171,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('${item['course_code']} (${item['session_type']}) marked as ${status == 'joined' ? 'attended' : 'missed'}!'),
-            backgroundColor: status == 'joined' ? Colors.green : Colors.redAccent,
+            backgroundColor: status == 'joined' ? context.ewuColors.success : context.ewuColors.error,
           ),
         );
       }
@@ -179,7 +180,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Failed to save attendance: $e'),
-            backgroundColor: Colors.red,
+            backgroundColor: context.ewuColors.error,
           ),
         );
       }
@@ -193,7 +194,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('$count session(s) marked as ${status == 'joined' ? 'attended' : 'missed'}!'),
-            backgroundColor: status == 'joined' ? Colors.green : Colors.redAccent,
+            backgroundColor: status == 'joined' ? context.ewuColors.success : context.ewuColors.error,
           ),
         );
       }
@@ -202,7 +203,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Failed to save: $e'),
-            backgroundColor: Colors.red,
+            backgroundColor: context.ewuColors.error,
           ),
         );
       }
@@ -219,7 +220,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
           children: [
             Text(
               'Session expired. Please log in again.',
-              style: GoogleFonts.sora(color: Colors.white70, fontSize: 14),
+              style: GoogleFonts.inter(color: context.ewuColors.textSecondary, fontSize: 14),
             ),
             const SizedBox(height: 16),
             ElevatedButton(
@@ -280,17 +281,19 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       );
     }
 
-    final colors = context.ewuColors;
     final profileAsync = ref.watch(profileProvider);
     final profile = profileAsync.value;
     final greeting = TimeUtils.getGreeting();
 
-    String displayName = profile?.nickname ?? "";
+    String displayName = _extractFriendlyName(profile?.nickname);
     if (displayName.isEmpty) {
-      displayName = profile?.fullName?.split(' ').first ?? "";
+      displayName = _extractFriendlyName(profile?.fullName);
     }
     if (displayName.isEmpty) {
-      displayName = user.userMetadata?['full_name']?.toString().split(' ').first ?? "Student";
+      displayName = _extractFriendlyName(user.userMetadata?['full_name']?.toString());
+    }
+    if (displayName.isEmpty) {
+      displayName = "Student";
     }
 
     final photoUrl = profile?.photoUrl ?? user.userMetadata?['avatar_url'] ?? user.userMetadata?['photoURL'];
@@ -304,7 +307,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             showMenu: true,
             actions: [
               IconButton(
-                icon: const Icon(Icons.refresh_rounded, color: Colors.white),
+                icon: Icon(Icons.refresh_rounded, color: context.ewuColors.textPrimary),
                 onPressed: () => _controller.refreshDashboard(ref: ref, isSilent: false, isManual: true),
               ),
             ],
@@ -321,32 +324,29 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               decoration: BoxDecoration(
-                color: Colors.amber.withValues(alpha: 0.15),
+                color: context.ewuColors.warning.withValues(alpha: 0.15),
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.amber.withValues(alpha: 0.35)),
               ),
               child: Row(
                 children: [
-                  const Icon(Icons.wifi_off_rounded, color: Colors.amber, size: 16),
+                  Icon(Icons.wifi_off_rounded, color: context.ewuColors.warning, size: 16),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       "You're offline. Viewing saved schedule & data.",
-                      style: GoogleFonts.sora(fontSize: 11, color: Colors.amber, fontWeight: FontWeight.w600),
+                      style: GoogleFonts.inter(fontSize: 12, color: context.ewuColors.warning, fontWeight: FontWeight.w600),
                     ),
                   ),
                 ],
               ),
             ),
           Expanded(
-            child: RefreshIndicator(
+            child: EwuRefresh(
               onRefresh: () => _controller.refreshDashboard(ref: ref, isSilent: false, isManual: true),
-              color: colors.primaryCyan,
-              backgroundColor: colors.surfaceNavyBlue,
               child: state.lastValidScheduleData == null
                   ? ListView(
                       physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
-                      children: const [
+                      children: [
                         SizedBox(height: 100),
                         Center(
                           child: Padding(
@@ -354,7 +354,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                             child: Text(
                               "Unable to connect to EWUmate.\nNo offline data found. Pull to refresh.",
                               textAlign: TextAlign.center,
-                              style: TextStyle(color: Colors.white54, fontSize: 16),
+                              style: TextStyle(color: context.ewuColors.textMuted, fontSize: 16),
                             ),
                           ),
                         ),
@@ -366,8 +366,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          const PwaInstallBanner(),
                           FadeInSlide(
+                            animate: !_controller.restored,
                             delay: Duration.zero,
                             child: DashboardBannerTray(
                               showUpdateBanner: state.showUpdateBanner,
@@ -380,12 +380,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                               showAdvisingBanner: state.showAdvisingBanner,
                               onAdvisingTap: () => context.push('/advising'),
                               semConfig: state.semConfig,
-                              holidayTitle: (state.lastValidScheduleData != null && state.lastValidScheduleData!['status'] == 'holiday')
-                                  ? state.lastValidScheduleData!['reason']?.toString()
-                                  : null,
                             ),
                           ),
                           FadeInSlide(
+                            animate: !_controller.restored,
                             delay: const Duration(milliseconds: 20),
                             child: DashboardExamTimeline(
                               tasks: state.tasks,
@@ -393,6 +391,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                             ),
                           ),
                           FadeInSlide(
+                            animate: !_controller.restored,
                             delay: const Duration(milliseconds: 40),
                             child: DashboardOverdueCheckpoint(
                               tasks: state.tasks,
@@ -401,11 +400,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                               onReschedule: (task) => _showTaskEditor(task),
                             ),
                           ),
-                          const FadeInSlide(
-                            delay: Duration(milliseconds: 60),
-                            child: RemotePromoBanner(),
+                          FadeInSlide(
+                            animate: !_controller.restored,
+                            delay: const Duration(milliseconds: 60),
+                            child: const AnnouncementHost(),
                           ),
                           FadeInSlide(
+                            animate: !_controller.restored,
                             delay: const Duration(milliseconds: 80),
                             child: DashboardScheduleTimeline(
                               data: DashboardLogic.processDashboardData(state.lastValidScheduleData!),
@@ -415,6 +416,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                           ),
                           const SizedBox(height: 16),
                           FadeInSlide(
+                            animate: !_controller.restored,
+                            delay: const Duration(milliseconds: 90),
+                            child: AttendanceSyncCard(
+                              onSynced: () => _controller.loadPendingAttendance(ref: ref),
+                            ),
+                          ),
+                          FadeInSlide(
+                            animate: !_controller.restored,
                             delay: const Duration(milliseconds: 100),
                             child: PendingAttendanceWidget(
                               items: state.pendingAttendanceItems,
@@ -424,6 +433,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                             ),
                           ),
                           FadeInSlide(
+                            animate: !_controller.restored,
                             delay: const Duration(milliseconds: 120),
                             child: DashboardTasksPreview(
                               tasks: state.tasks,
@@ -440,5 +450,15 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         ],
       ),
     );
+  }
+
+  static String _extractFriendlyName(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return '';
+    final parts = raw.trim().split(RegExp(r'\s+'));
+    const honorifics = {'md', 'md.', 'mst', 'mst.', 'dr', 'dr.', 'mr', 'mr.', 'ms', 'ms.', 'sk', 'sk.', 'mohammad', 'mohammed', 'muhammad'};
+    for (final p in parts) {
+      if (!honorifics.contains(p.toLowerCase())) return p;
+    }
+    return parts.first;
   }
 }

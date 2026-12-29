@@ -59,8 +59,9 @@ class LocalFirst {
     }
   }
 
-  /// First local row of [table] matching [where] (in [compare] order). When
-  /// there is none: null once the scope has synced, [server] before that.
+  /// First local row of [table] matching [where] (in [compare] order) once the
+  /// scope has synced (null when there is none). Before that, [server]; if the
+  /// server read fails, a matching local row (e.g. from a local write) or the error.
   Future<Map<String, dynamic>?> row(
     String table, {
     required Future<Map<String, dynamic>?> Function() server,
@@ -68,26 +69,26 @@ class LocalFirst {
     bool Function(Map<String, dynamic> r)? where,
     int Function(Map<String, dynamic> a, Map<String, dynamic> b)? compare,
   }) async {
-    final local = (await _local(table, semester, where, compare, null)).firstOrNull;
-    if (local != null) return local;
-    if (await _synced(table)) {
-      // The first pull may have stored the row between the read above and the check.
-      return (await _local(table, semester, where, compare, null)).firstOrNull;
+    if (await _synced(table)) return (await _local(table, semester, where, compare, null)).firstOrNull;
+    try {
+      return await server();
+    } catch (_) {
+      final local = (await _local(table, semester, where, compare, null)).firstOrNull;
+      if (local != null) return local;
+      rethrow;
     }
-    return server();
   }
 }
 
 /// Row comparison like PostgREST's `.order(column, ascending: ...)`: numbers
 /// numerically, anything else as text (ISO timestamps sort correctly as text);
-/// nulls last in both directions, because postgrest-dart sends `nullslast`
-/// unless `nullsFirst: true` is passed.
+/// nulls last ascending and first descending, as in Postgres.
 int Function(Map<String, dynamic>, Map<String, dynamic>) rowOrder(String column, {bool ascending = true}) =>
     (a, b) {
       final x = a[column], y = b[column];
       if (x == null || y == null) {
         if (x == y) return 0;
-        return x == null ? 1 : -1;
+        return (x == null ? 1 : -1) * (ascending ? 1 : -1);
       }
       final c = x is num && y is num ? x.compareTo(y) : '$x'.compareTo('$y');
       return ascending ? c : -c;

@@ -1,29 +1,44 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
+
 import '../../../../core/theme/ewu_theme_extension.dart';
-import '../../../../core/theme/app_colors.dart';
+import '../../../../core/theme/ewu_tokens.dart';
 import '../../../../core/utils/error_utils.dart';
+import '../../../../core/widgets/primitives/ewu_course_code.dart';
+import '../../../../core/widgets/primitives/ewu_empty_state.dart';
+import '../../../../core/widgets/primitives/ewu_form.dart';
+import '../../../../core/widgets/primitives/ewu_pill_button.dart';
 import '../../../dashboard/exception_repository.dart';
 
+/// Adds one class on one day: an extra class, or the makeup of a cancelled one.
 class AddManualClassSheet extends StatefulWidget {
-  final String semesterCode;
   final List<Map<String, String>> enrolledCourses;
+
+  /// The course of the cancelled class; its own courses to choose from otherwise.
   final String? originalCancelCode;
+
+  /// The class to cancel together with saving the makeup.
   final String? originalCancelDateStr;
+
+  /// The cancellation that was waiting for this makeup.
   final String? resolveExceptionId;
+
+  /// Theory or lab, so only that class of the day is cancelled.
   final String? sessionType;
+
+  /// How long the class is.
+  final int minutes;
   final ExceptionRepository exceptionRepo;
   final Future<void> Function() onSaved;
 
   const AddManualClassSheet({
     super.key,
-    required this.semesterCode,
     required this.enrolledCourses,
     this.originalCancelCode,
     this.originalCancelDateStr,
     this.resolveExceptionId,
     this.sessionType,
+    this.minutes = 90,
     required this.exceptionRepo,
     required this.onSaved,
   });
@@ -33,339 +48,166 @@ class AddManualClassSheet extends StatefulWidget {
 }
 
 class _AddManualClassSheetState extends State<AddManualClassSheet> {
-  late List<Map<String, String>> _courses;
-  String? _selectedCourse;
-  late TextEditingController _dateCtrl;
-  late TextEditingController _roomCtrl;
-  String _currentName = '';
-  String _currentFaculty = '';
-  TimeOfDay? _selectedStartTime;
-  String _computedStartStr = '';
-  String _computedEndStr = '';
-  bool _isSaving = false;
+  late String? _course = widget.originalCancelCode;
+  late final _room = TextEditingController(text: _meta(_course)['room']);
+  DateTime? _day;
+  TimeOfDay? _start;
+  bool _saving = false;
+  String? _problem;
 
-  bool get _isMakeup => widget.originalCancelCode != null || widget.resolveExceptionId != null;
+  bool get _makeup => widget.originalCancelCode != null;
 
-  @override
-  void initState() {
-    super.initState();
-    _courses = List.from(widget.enrolledCourses);
-    if (widget.originalCancelCode != null && !_courses.any((c) => c['code'] == widget.originalCancelCode)) {
-      _courses.add({'code': widget.originalCancelCode!, 'name': 'Course', 'faculty': '', 'room': ''});
-      _courses.sort((a, b) => (a['code'] ?? '').compareTo(b['code'] ?? ''));
-    }
-
-    _selectedCourse = widget.originalCancelCode;
-    _dateCtrl = TextEditingController(text: widget.originalCancelDateStr ?? '');
-    _roomCtrl = TextEditingController();
-
-    if (widget.originalCancelCode != null) {
-      final meta = _courses.firstWhere((c) => c['code'] == widget.originalCancelCode, orElse: () => {});
-      _currentName = meta['name'] ?? '';
-      _currentFaculty = meta['faculty'] ?? '';
-      if (meta['room'] != null) _roomCtrl.text = meta['room']!;
-    }
-  }
+  Map<String, String> _meta(String? code) =>
+      widget.enrolledCourses.where((c) => c['code'] == code).firstOrNull ?? const {};
 
   @override
   void dispose() {
-    _dateCtrl.dispose();
-    _roomCtrl.dispose();
+    _room.dispose();
     super.dispose();
+  }
+
+  /// "10:10 AM", the form classes are stored in.
+  static String _text(int minutes) => DateFormat('h:mm a').format(DateTime(2000, 1, 1, 0, minutes));
+
+  int get _from => _start!.hour * 60 + _start!.minute;
+
+  Future<void> _pickDay() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _day ?? now,
+      firstDate: now.subtract(const Duration(days: 30)),
+      lastDate: now.add(const Duration(days: 120)),
+    );
+    if (picked != null && mounted) setState(() => _day = picked);
+  }
+
+  Future<void> _pickStart() async {
+    final picked =
+        await showTimePicker(context: context, initialTime: _start ?? const TimeOfDay(hour: 10, minute: 10));
+    if (picked != null && mounted) setState(() => _start = picked);
+  }
+
+  Future<void> _save() async {
+    final code = _course, day = _day;
+    final missing = code == null
+        ? 'Choose the course.'
+        : day == null
+            ? 'Choose the date.'
+            : _start == null
+                ? 'Choose when it starts.'
+                : null;
+    if (missing != null) return setState(() => _problem = missing);
+    setState(() {
+      _saving = true;
+      _problem = null;
+    });
+    final meta = _meta(code), repo = widget.exceptionRepo;
+    final date = DateFormat('yyyy-MM-dd').format(day!);
+    final name = meta['name'] ?? '', faculty = meta['faculty'] ?? '';
+    final from = _text(_from), to = _text(_from + widget.minutes), room = _room.text.trim();
+    try {
+      if (_makeup) {
+        // The makeup first: if that fails, the class is not lost.
+        await repo.addMakeupClass(
+            date: date, courseCode: code!, courseName: name, startTime: from, endTime: to, room: room, faculty: faculty);
+        if (widget.originalCancelDateStr != null) {
+          await repo.addCancellation(widget.originalCancelDateStr!, code, sessionType: widget.sessionType);
+        } else if (widget.resolveExceptionId != null) {
+          await repo.resolvePendingMakeup(widget.resolveExceptionId!, sessionType: widget.sessionType);
+        }
+      } else {
+        await repo.addManualClass(
+            date: date, courseCode: code!, courseName: name, startTime: from, endTime: to, room: room, faculty: faculty);
+      }
+      await widget.onSaved();
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      if (mounted) setState(() => _problem = AuthErrorUtils.getFriendlyMessage(e));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.ewuColors;
-
-    return Container(
-      decoration: BoxDecoration(
-        color: colors.surfaceNavyBlue,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        border: Border(
-          top: BorderSide(color: colors.borderSubtle, width: 1.2),
+    final c = context.ewuColors;
+    const side = EdgeInsets.symmetric(horizontal: EwuSpace.lg);
+    final name = _meta(_course)['name'] ?? '';
+    if (!_makeup && widget.enrolledCourses.isEmpty) {
+      return const SingleChildScrollView(
+        padding: EdgeInsets.all(EwuSpace.lg),
+        child: EwuEmptyState(
+          icon: Icons.menu_book_outlined,
+          title: 'No courses this semester',
+          subtitle: 'Add your courses with Portal Sync or the Course Browser. Then you can add an extra class here.',
         ),
-        boxShadow: [
-          BoxShadow(
-            color: colors.isDark ? Colors.black.withValues(alpha: 0.5) : Colors.black.withValues(alpha: 0.1),
-            blurRadius: 24,
-            offset: const Offset(0, -4),
+      );
+    }
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(0, EwuSpace.xs, 0, EwuSpace.lg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(padding: side, child: Text(_makeup ? 'Set a makeup class' : 'Add a class', style: EwuText.title(c.textPrimary))),
+          const SizedBox(height: EwuSpace.xxs),
+          Padding(
+            padding: side,
+            child: Text(
+              _makeup ? (name.isEmpty || name == 'Course' ? _course! : '$name, $_course') : 'For a makeup or extra class, on one day only',
+              style: EwuText.body(c.textSecondary),
+            ),
+          ),
+          const SizedBox(height: EwuSpace.md),
+          if (!_makeup) ...[
+            EwuCoursePicker(
+              padding: side,
+              codes: [for (final e in widget.enrolledCourses) e['code']!],
+              selected: _course,
+              onSelected: (v) => setState(() {
+                _course = v;
+                _problem = null;
+                _room.text = _meta(v)['room'] ?? '';
+              }),
+            ),
+            const SizedBox(height: EwuSpace.md),
+          ],
+          Padding(
+            padding: side,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                EwuTapField(
+                  label: 'Date',
+                  value: _day == null ? null : DateFormat('EEEE, d MMMM').format(_day!),
+                  hint: 'Choose',
+                  onTap: _pickDay,
+                ),
+                EwuFieldPair(
+                  EwuTapField(label: 'Starts', value: _start == null ? null : _text(_from), hint: 'Choose', onTap: _pickStart),
+                  EwuField(label: 'Room', controller: _room, hint: 'For example 534', action: TextInputAction.done),
+                ),
+                if (_start != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: EwuSpace.sm),
+                    child: Text('Ends at ${_text(_from + widget.minutes)}.',
+                        style: EwuText.label(c.textSecondary, weight: FontWeight.w400)),
+                  ),
+                if (_problem != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: EwuSpace.sm),
+                    child: Semantics(liveRegion: true, child: Text(_problem!, style: EwuText.label(c.error, weight: FontWeight.w500))),
+                  ),
+                EwuPillButton(
+                  label: _makeup ? 'Save makeup' : 'Add class',
+                  height: 52,
+                  isLoading: _saving,
+                  onPressed: _saving ? null : _save,
+                ),
+              ],
+            ),
           ),
         ],
-      ),
-      padding: EdgeInsets.only(
-        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
-        left: 20,
-        right: 20,
-        top: 14,
-      ),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 44,
-                height: 4.5,
-                decoration: BoxDecoration(
-                  color: colors.secondaryText.withValues(alpha: 0.4),
-                  borderRadius: BorderRadius.circular(3),
-                ),
-              ),
-            ),
-            const SizedBox(height: 18),
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: colors.primaryCyan.withValues(alpha: 0.15),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    _isMakeup ? Icons.event_repeat_rounded : Icons.add_circle_outline_rounded,
-                    color: colors.primaryCyan,
-                    size: 24,
-                  ),
-                ),
-                const SizedBox(width: 14),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _isMakeup ? 'Schedule Makeup Session' : 'Add Manual Class',
-                      style: GoogleFonts.sora(
-                        color: colors.primaryText,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.3,
-                      ),
-                    ),
-                    Text(
-                      _isMakeup ? 'Plan a replacement for a cancelled session' : 'Add an extra or temporary session',
-                      style: GoogleFonts.sora(color: colors.secondaryText, fontSize: 11.5),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-            const SizedBox(height: 20),
-
-            // Course selection
-            Text('COURSE', style: GoogleFonts.sora(color: colors.secondaryText, fontSize: 11, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 6),
-            DropdownButtonFormField<String>(
-              initialValue: _selectedCourse,
-              dropdownColor: colors.surfaceNavyBlue,
-              decoration: InputDecoration(
-                filled: true,
-                fillColor: colors.primaryNavy.withValues(alpha: colors.isDark ? 0.6 : 0.05),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: colors.borderSubtle)),
-                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: colors.borderSubtle)),
-              ),
-              items: _courses.map((c) => DropdownMenuItem(
-                value: c['code'],
-                child: Text("${c['code']} - ${c['name']}", style: GoogleFonts.sora(color: colors.primaryText, fontSize: 13)),
-              )).toList(),
-              onChanged: (val) {
-                setState(() {
-                  _selectedCourse = val;
-                  final meta = _courses.firstWhere((c) => c['code'] == val, orElse: () => {});
-                  _currentName = meta['name'] ?? '';
-                  _currentFaculty = meta['faculty'] ?? '';
-                  if (meta['room'] != null) _roomCtrl.text = meta['room']!;
-                });
-              },
-            ),
-            const SizedBox(height: 14),
-
-            // Date picker
-            Text('DATE', style: GoogleFonts.sora(color: colors.secondaryText, fontSize: 11, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 6),
-            TextField(
-              controller: _dateCtrl,
-              readOnly: true,
-              style: GoogleFonts.sora(color: colors.primaryText, fontSize: 13.5),
-              decoration: InputDecoration(
-                hintText: 'Select date',
-                hintStyle: GoogleFonts.sora(color: colors.secondaryText),
-                suffixIcon: Icon(Icons.calendar_today_rounded, color: colors.primaryCyan, size: 20),
-                filled: true,
-                fillColor: colors.primaryNavy.withValues(alpha: colors.isDark ? 0.6 : 0.05),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: colors.borderSubtle)),
-                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: colors.borderSubtle)),
-              ),
-              onTap: () async {
-                final d = await showDatePicker(
-                  context: context,
-                  initialDate: DateTime.now(),
-                  firstDate: DateTime.now().subtract(const Duration(days: 30)),
-                  lastDate: DateTime.now().add(const Duration(days: 90)),
-                );
-                if (d != null) {
-                  _dateCtrl.text = DateFormat('yyyy-MM-dd').format(d);
-                }
-              },
-            ),
-            const SizedBox(height: 14),
-
-            // Time & Room Row
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('TIME', style: GoogleFonts.sora(color: colors.secondaryText, fontSize: 11, fontWeight: FontWeight.bold)),
-                      const SizedBox(height: 6),
-                      InkWell(
-                        onTap: () async {
-                          final t = await showTimePicker(
-                            context: context,
-                            initialTime: _selectedStartTime ?? const TimeOfDay(hour: 10, minute: 0),
-                          );
-                          if (t != null && mounted) {
-                            setState(() {
-                              _selectedStartTime = t;
-                              final hr = t.hourOfPeriod == 0 ? 12 : t.hourOfPeriod;
-                              final period = t.period == DayPeriod.am ? 'AM' : 'PM';
-                              final min = t.minute.toString().padLeft(2, '0');
-                              _computedStartStr = '$hr:$min $period';
-
-                              // Default 1.5 hr duration
-                              final endMinutes = t.hour * 60 + t.minute + 90;
-                              final endHrRaw = (endMinutes ~/ 60) % 24;
-                              final endMinRaw = endMinutes % 60;
-                              final endPeriod = endHrRaw < 12 ? 'AM' : 'PM';
-                              final endHr = (endHrRaw % 12) == 0 ? 12 : endHrRaw % 12;
-                              _computedEndStr = '$endHr:${endMinRaw.toString().padLeft(2, '0')} $endPeriod';
-                            });
-                          }
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-                          decoration: BoxDecoration(
-                            color: colors.primaryNavy.withValues(alpha: colors.isDark ? 0.6 : 0.05),
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: colors.borderSubtle),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(Icons.access_time_rounded, color: colors.primaryCyan, size: 18),
-                              const SizedBox(width: 8),
-                              Text(
-                                _computedStartStr.isNotEmpty ? _computedStartStr : 'Start Time',
-                                style: GoogleFonts.sora(color: _computedStartStr.isNotEmpty ? colors.primaryText : colors.secondaryText, fontSize: 13),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('ROOM', style: GoogleFonts.sora(color: colors.secondaryText, fontSize: 11, fontWeight: FontWeight.bold)),
-                      const SizedBox(height: 6),
-                      TextField(
-                        controller: _roomCtrl,
-                        style: GoogleFonts.sora(color: colors.primaryText, fontSize: 13.5),
-                        decoration: InputDecoration(
-                          hintText: 'e.g. 538',
-                          hintStyle: GoogleFonts.sora(color: colors.secondaryText),
-                          filled: true,
-                          fillColor: colors.primaryNavy.withValues(alpha: colors.isDark ? 0.6 : 0.05),
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: colors.borderSubtle)),
-                          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: colors.borderSubtle)),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 24),
-
-            // Save Button
-            SizedBox(
-              width: double.infinity,
-              height: 48,
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: colors.primaryCyan,
-                  foregroundColor: colors.isDark ? AppColors.primaryNavy : Colors.white,
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                ),
-                onPressed: _isSaving
-                    ? null
-                    : () async {
-                        if (_selectedCourse == null || _dateCtrl.text.isEmpty || _computedStartStr.isEmpty) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Please select course, date, and start time')),
-                          );
-                          return;
-                        }
-
-                        setState(() => _isSaving = true);
-                        Navigator.pop(context);
-
-                        try {
-                          if (_isMakeup) {
-                            if (widget.originalCancelDateStr != null) {
-                              await widget.exceptionRepo.addCancellation(
-                                widget.originalCancelDateStr!,
-                                _selectedCourse!,
-                                pendingMakeup: false,
-                              );
-                            } else if (widget.resolveExceptionId != null) {
-                              await widget.exceptionRepo.resolvePendingMakeup(widget.resolveExceptionId!);
-                            }
-                            await widget.exceptionRepo.addMakeupClass(
-                              date: _dateCtrl.text,
-                              courseCode: _selectedCourse!,
-                              courseName: _currentName,
-                              startTime: _computedStartStr,
-                              endTime: _computedEndStr,
-                              room: _roomCtrl.text,
-                              faculty: _currentFaculty,
-                            );
-                          } else {
-                            await widget.exceptionRepo.addManualClass(
-                              date: _dateCtrl.text,
-                              courseCode: _selectedCourse!,
-                              courseName: _currentName,
-                              startTime: _computedStartStr,
-                              endTime: _computedEndStr,
-                              room: _roomCtrl.text,
-                              faculty: _currentFaculty,
-                            );
-                          }
-                          await widget.onSaved();
-                        } catch (e) {
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text(AuthErrorUtils.getFriendlyMessage(e))),
-                            );
-                          }
-                        }
-                      },
-                child: _isSaving
-                    ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                    : Text(
-                        _isMakeup ? 'SAVE MAKEUP' : 'SAVE ENTRY',
-                        style: GoogleFonts.sora(fontWeight: FontWeight.w800, fontSize: 14, letterSpacing: 0.5),
-                      ),
-              ),
-            ),
-            const SizedBox(height: 24),
-          ],
-        ),
       ),
     );
   }

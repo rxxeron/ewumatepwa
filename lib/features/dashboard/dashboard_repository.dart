@@ -1,3 +1,5 @@
+import '../../core/utils/calendar_days.dart';
+import 'package:ewumate/core/utils/normalize.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -37,7 +39,7 @@ class DashboardRepository {
   Future<void> _requestGridOnce(String userId, String semesterCode) async {
     // No classes, no grid to build: an empty one is right.
     if (!await _local.isEnrolled(userId, semesterCode)) return;
-    if (!_gridRebuildRequested.add('$userId|${CourseUtils.cleanSemester(semesterCode)}')) return;
+    if (!_gridRebuildRequested.add('$userId|${normSemester(semesterCode)}')) return;
     await syncWeeklySchedule(userId);
   }
 
@@ -296,153 +298,10 @@ class DashboardRepository {
     }
   }
 
-  bool _isActualHoliday(Map<String, dynamic> event, String lowerTitle) {
-    if (event['is_holiday'] == true ||
-        event['type']?.toString().toLowerCase() == 'holiday') {
-      return true;
-    }
-    if (lowerTitle.contains('holiday') ||
-        lowerTitle.contains('vacation') ||
-        lowerTitle.contains('break') ||
-        lowerTitle.contains('leave') ||
-        lowerTitle.contains('off day') ||
-        lowerTitle.contains('day off') ||
-        lowerTitle.contains('no classes') ||
-        lowerTitle.contains('university closed') ||
-        lowerTitle.contains('closed') ||
-        lowerTitle.contains('eid') ||
-        lowerTitle.contains('puja')) {
-      return true;
-    }
-    return false;
-  }
-
-  Future<Map<String, dynamic>?> _fetchHolidayDirect(
-    String semesterCode,
-    String dateStr, {
-    String? track,
-  }) async {
-    try {
-      final resolvedTrack = track ?? 'tri_semester';
-      final tableName = CourseUtils.semesterTable(
-        'calendar',
-        semesterCode,
-        cycleType: resolvedTrack,
-      );
-      final res = await _local.calendarEvents(tableName);
-
-      if (res.isNotEmpty) {
-        final matches = res.where((d) {
-          final dDate = (d['event_date'] ?? d['date'] ?? d['date_string'] ?? '')
-              .toString();
-          return dDate == dateStr;
-        }).toList();
-
-        if (matches.isNotEmpty) {
-          // Prioritize holiday match if multiple events exist for this date
-          for (final ev in matches) {
-            final title = (ev['title'] ?? ev['name'] ?? '').toString().toLowerCase();
-            if (_isActualHoliday(ev, title)) {
-              return ev;
-            }
-          }
-          return matches.first;
-        }
-      }
-      return null;
-    } catch (e) {
-      return null;
-    }
-  }
+  bool _isActualHoliday(Map<String, dynamic> event, String lowerTitle) =>
+      CalendarDays.isHolidayEvent(event, lowerTitle);
 
   // Preserve existing methods for backward compatibility but mark them as potentially cache-heavy/deprecated if needed
-  Stream<Map<String, dynamic>> getDashboardDataStream(
-    String semesterCode,
-    DateTime date, {
-    String? track,
-  }) {
-    // Actually, let's keep it but make it just call the simplified future one-time if user wants no cache
-    final controller = StreamController<Map<String, dynamic>>();
-    getSimplifiedDashboardData(semesterCode, date, track: track)
-        .then((data) {
-          if (!controller.isClosed) controller.add(data);
-        })
-        .catchError((e) {
-          if (!controller.isClosed) controller.addError(e);
-        });
-    return controller.stream;
-  }
-
-  /// Legacy compat or direct fetch
-  Future<Map<String, dynamic>> getDashboardDataFuture(
-    String semesterCode,
-    DateTime date, {
-    String? track,
-  }) async {
-    final uid = _userId;
-    if (uid == null) return {};
-
-    final dateStr = DateFormat('yyyy-MM-dd').format(date);
-    final dayName = DateFormat('EEEE').format(date);
-
-    final results = await Future.wait<dynamic>([
-      _local.weeklyGrid(uid, semesterCode).then((g) => <String, dynamic>{'weekly_grid_cache': g}),
-      _local.exceptions(uid, date: dateStr),
-      _fetchHolidayDirect(semesterCode, dateStr, track: track),
-    ]);
-
-    final templateData = results[0] as Map<String, dynamic>?;
-    final exceptions = List<Map<String, dynamic>>.from(
-      results[1] as List? ?? [],
-    );
-    final holidayData = results[2] as Map<String, dynamic>?;
-
-    String effectiveDayName = dayName;
-    bool isHoliday = false;
-    String reason = '';
-
-    if (holidayData != null) {
-      String title = (holidayData['title'] ?? holidayData['name'] ?? '')
-          .toString()
-          .toLowerCase();
-      if (title.contains('regular sunday classes')) {
-        effectiveDayName = 'Sunday';
-      } else if (title.contains('regular monday classes')) {
-        effectiveDayName = 'Monday';
-      } else if (title.contains('regular tuesday classes')) {
-        effectiveDayName = 'Tuesday';
-      } else if (title.contains('regular wednesday classes')) {
-        effectiveDayName = 'Wednesday';
-      } else if (title.contains('regular thursday classes')) {
-        effectiveDayName = 'Thursday';
-      } else if (_isActualHoliday(holidayData, title)) {
-        isHoliday = true;
-        reason = (holidayData['title'] ?? holidayData['name'] ?? 'Holiday')
-            .toString();
-      }
-    }
-
-    final weeklyGrid =
-        templateData?['weekly_grid_cache'] as Map<String, dynamic>? ?? {};
-    final dayClasses = List<Map<String, dynamic>>.from(
-      weeklyGrid[effectiveDayName] ?? [],
-    );
-
-    return {
-      'status': isHoliday
-          ? 'holiday'
-          : (dayClasses.isEmpty && exceptions.isEmpty ? 'chill' : 'normal'),
-      'reason': reason,
-      'template': dayClasses,
-      'exceptions': exceptions,
-      'date': date,
-      'dateStr': dateStr,
-    };
-  }
-
-  Future<Map<String, dynamic>> getScheduleFuture(String semesterCode) async {
-    return getDashboardDataFuture(semesterCode, DateTime.now());
-  }
 
   Future<List<Map<String, dynamic>>> getTwoWeekSchedule(
     String semesterCode, {

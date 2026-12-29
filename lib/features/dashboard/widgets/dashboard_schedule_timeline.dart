@@ -5,9 +5,9 @@ import '../../../core/theme/ewu_theme_extension.dart';
 import '../../../core/utils/date_utils.dart' as date_util;
 import '../../../core/utils/time_utils.dart';
 import '../dashboard_logic.dart';
-import '../hero_card.dart';
-import '../schedule_card.dart';
-import 'next_class_card.dart';
+import '../../../core/widgets/primitives/ewu_surface_card.dart';
+import '../../schedule/presentation/widgets/class_session_tile.dart';
+import '../../../core/theme/ewu_tokens.dart';
 
 class DashboardScheduleTimeline extends StatelessWidget {
   final Map<String, dynamic> data;
@@ -41,7 +41,7 @@ class DashboardScheduleTimeline extends StatelessWidget {
 
     final displayDate = targetDate != null ? DateFormat('EEEE, MMM d').format(targetDate) : "";
 
-    // Hero NextClassCard should only be shown for an upcoming or ongoing active class (never cancelled)
+    // The highlighted next-class tile is only shown for an upcoming or ongoing active class (never cancelled)
     final upcomingActiveClasses = schedule.where((item) {
       if (item.isCancelled) return false;
       if (isToday) {
@@ -60,13 +60,12 @@ class DashboardScheduleTimeline extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (nextClassItem != null && status != 'holiday') ...[
-          NextClassCard(
+          ClassSessionTile.highlight(
             item: nextClassItem,
             isToday: isToday,
             targetDate: targetDate,
             onMarkAttendance: () => onMarkAttendance(nextClassItem),
-            onOpenMap: onScheduleManagerTap,
-            onViewDetails: onScheduleManagerTap,
+            onOpenDetails: onScheduleManagerTap,
           ),
           const SizedBox(height: 16),
         ],
@@ -85,7 +84,7 @@ class DashboardScheduleTimeline extends StatelessWidget {
             ),
             Text(
               displayDate,
-              style: GoogleFonts.sora(
+              style: GoogleFonts.inter(
                 fontSize: 13,
                 fontWeight: FontWeight.w500,
                 color: colors.secondaryText,
@@ -95,89 +94,9 @@ class DashboardScheduleTimeline extends StatelessWidget {
         ),
         const SizedBox(height: 14),
         if (status == 'holiday') ...[
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 22),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  const Color(0xFFF59E0B).withValues(alpha: 0.18),
-                  const Color(0xFFD97706).withValues(alpha: 0.08),
-                  colors.surfaceNavyBlue.withValues(alpha: 0.6),
-                ],
-              ),
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(
-                color: const Color(0xFFF59E0B).withValues(alpha: 0.35),
-                width: 1.2,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFFF59E0B).withValues(alpha: 0.08),
-                  blurRadius: 20,
-                  offset: const Offset(0, 8),
-                ),
-              ],
-            ),
-            child: Column(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: const Color(0xFFF59E0B).withValues(alpha: 0.15),
-                    border: Border.all(
-                      color: const Color(0xFFF59E0B).withValues(alpha: 0.3),
-                      width: 1,
-                    ),
-                  ),
-                  child: const Icon(
-                    Icons.celebration_rounded,
-                    size: 38,
-                    color: Color(0xFFFBBF24),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF59E0B).withValues(alpha: 0.2),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    "CAMPUS CLOSED",
-                    style: GoogleFonts.sora(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: const Color(0xFFFBBF24),
-                      letterSpacing: 0.8,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  reason.isNotEmpty ? reason : "University Holiday",
-                  textAlign: TextAlign.center,
-                  style: GoogleFonts.sora(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white,
-                    letterSpacing: -0.3,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  "No regular classes scheduled today. Relax, unwind & recharge! ✨",
-                  textAlign: TextAlign.center,
-                  style: GoogleFonts.sora(
-                    fontSize: 13,
-                    color: Colors.white70,
-                    height: 1.4,
-                  ),
-                ),
-              ],
-            ),
+          _DayOff(
+            title: reason.isNotEmpty ? reason : 'University holiday',
+            text: 'The campus is closed. No regular classes today.',
           ),
           if (schedule.isNotEmpty) ...[
             const SizedBox(height: 20),
@@ -190,28 +109,42 @@ class DashboardScheduleTimeline extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 8),
-            ...schedule.map((item) => ScheduleCard(item: item)),
+            ...schedule.map((item) => ClassSessionTile(item: item)),
           ],
         ]
         else if (status == 'chill')
-          HeroCard(
-            iconInfo: Icons.self_improvement_rounded,
-            title: "Chill Mode",
-            subtitle: reason.isNotEmpty ? reason : "No classes scheduled.",
-            color: colors.secondarySoftBlue,
-            iconMode: true,
-          )
+          _DayOff(title: 'No classes', text: reason.isNotEmpty ? reason : 'Enjoy your free day.')
         else if (schedule.isEmpty)
-          HeroCard(
-            iconInfo: Icons.done_all_rounded,
-            title: isToday ? "All Clear" : "Nothing Found",
-            subtitle: isToday ? "No more classes for today." : "No classes scheduled for this day.",
-            color: colors.primaryCyan,
-            iconMode: true,
+          _DayOff(
+            title: isToday ? 'No more classes today' : 'No classes',
+            text: isToday ? 'You are done for the day.' : 'Nothing is planned for this day.',
           )
         else
-          ...schedule.map((item) => ScheduleCard(item: item)),
+          ...schedule.map((item) => ClassSessionTile(item: item)),
       ],
+    );
+  }
+}
+
+/// A day without classes, said in one card.
+class _DayOff extends StatelessWidget {
+  final String title;
+  final String text;
+  const _DayOff({required this.title, required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.ewuColors;
+    return EwuSurfaceCard(
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: EwuText.title(colors.textPrimary)),
+          const SizedBox(height: 6),
+          Text(text, style: EwuText.body(colors.textSecondary)),
+        ],
+      ),
     );
   }
 }

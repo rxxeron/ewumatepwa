@@ -166,14 +166,13 @@ class AdvisingSniperService {
     return data;
   }
 
-  /// Polls live sniper job status, active tier, enrolled courses, and logs.
-  Future<Map<String, dynamic>> getJobStatus(String jobId) async {
-    final uri = Uri.parse('$_baseUrl/api/advising/status/$jobId');
-    final res = await http.get(uri, headers: _headers).timeout(const Duration(seconds: 15));
-    if (res.statusCode == 200) {
-      return jsonDecode(res.body) as Map<String, dynamic>;
-    }
-    throw Exception('Failed to get status: ${res.statusCode}');
+  /// Where a run is now: its state, the answer for each course and the log.
+  Future<Map<String, dynamic>> jobStatus(String jobId) async {
+    final res = await http
+        .get(Uri.parse('$_baseUrl/api/advising/status/$jobId'), headers: _headers)
+        .timeout(const Duration(seconds: 15));
+    if (res.statusCode == 200) return jsonDecode(res.body) as Map<String, dynamic>;
+    throw Exception('Failed to read the job: ${res.statusCode}');
   }
 
   /// Cancels an armed or running sniper job.

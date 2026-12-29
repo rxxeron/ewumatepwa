@@ -1,8 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:ewumate/core/data/data_providers.dart';
-import 'package:ewumate/core/data/repos/local_first.dart';
 import '../../data/models/study_material.dart';
 import '../../data/repositories/study_vault_repository.dart';
 
@@ -29,25 +26,10 @@ final studyMaterialsProvider = FutureProvider.autoDispose<List<StudyMaterial>>((
 
 final semestersProvider = FutureProvider.autoDispose<List<Map<String, String>>>((ref) async {
   try {
-    final semesterRes = await LocalFirst(ref.watch(appDatabaseProvider)).rows(
-      'semesters',
-      compare: rowOrder('code', ascending: false),
-      server: () async => List<Map<String, dynamic>>.from(await Supabase.instance.client
-          .from('semesters')
-          .select('code, title')
-          .order('code', ascending: false)),
-    );
-        
-    final List<Map<String, String>> list = [];
-    final rows = semesterRes as List;
-    for (var row in rows) {
-      if (row['code'] != null) {
-        list.add({
-          'value': row['code'].toString(),
-          'label': row['title']?.toString() ?? row['code'].toString(),
-        });
-      }
-    }
+    final list = [
+      for (final s in await ref.read(studyVaultRepositoryProvider).semesterOptions())
+        {'value': s['code']!, 'label': s['title']!},
+    ];
     return list;
   } catch (e) {
     // Return hardcoded fallback if db query fails
@@ -71,3 +53,6 @@ final myStudyMaterialsProvider = FutureProvider.autoDispose<List<StudyMaterial>>
 });
 
 
+
+final mySharedCountProvider =
+    FutureProvider.autoDispose<int>((ref) => ref.read(studyVaultRepositoryProvider).mySharedCount());

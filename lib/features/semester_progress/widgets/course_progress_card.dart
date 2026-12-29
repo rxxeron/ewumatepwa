@@ -1,12 +1,10 @@
-import 'package:ewumate/core/utils/grade_helper.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:google_fonts/google_fonts.dart';
 import '../../../core/models/semester_course_marks.dart';
-import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/ewu_theme_extension.dart';
+import '../../../core/theme/ewu_tokens.dart';
+import '../../../core/widgets/primitives/ewu_surface_card.dart';
 
-class CourseProgressCard extends StatefulWidget {
+class CourseProgressCard extends StatelessWidget {
   final Map<String, dynamic> courseData;
   final String? courseName;
   final VoidCallback onTap;
@@ -19,54 +17,31 @@ class CourseProgressCard extends StatefulWidget {
   });
 
   @override
-  State<CourseProgressCard> createState() => _CourseProgressCardState();
-}
-
-class _CourseProgressCardState extends State<CourseProgressCard> {
-  bool _isPressed = false;
-  late final ScrollController _scrollController;
-
-  @override
-  void initState() {
-    super.initState();
-    _scrollController = ScrollController();
-  }
-
-  @override
-  void dispose() {
-    _scrollController.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final colors = context.ewuColors;
-    final code = (widget.courseData['course_code'] ?? 'Course').toString().toUpperCase();
-    final name = widget.courseName ?? 'Course Full Name';
+    final code = (courseData['course_code'] ?? 'Course').toString().toUpperCase();
+    final name = courseName ?? 'Course Full Name';
 
-    // Parse into the model to use single-source-of-truth totalObtained calculator
-    final safeData = Map<String, dynamic>.from(widget.courseData);
+    final safeData = Map<String, dynamic>.from(courseData);
     safeData['id'] ??= 'fallback_id_$code';
     safeData['user_id'] ??= 'fallback_user';
     safeData['semester_code'] ??= 'unknown_sem';
     safeData['course_code'] ??= code;
 
     final courseModel = SemesterCourseMarks.fromJson(safeData);
-    final double totalObtained = courseModel.totalObtained;
+    final percent = courseModel.percentSoFar;
 
     // Attendance calculation
-    final extra = widget.courseData['marks_data'] ?? {};
+    final extra = courseData['marks_data'] ?? {};
     final attendance = extra['attendance'] ?? {};
     final dates = attendance['dates'] as Map<dynamic, dynamic>? ?? {};
     final types = attendance['types'] as Map<dynamic, dynamic>? ?? {};
 
-    // Filter out duplicate plain date keys if their suffix-based equivalents exist
     final Set<String> keysToIgnore = {};
     dates.forEach((keyStr, _) {
       final key = keyStr.toString();
       if (key.contains('_')) {
-        final plainKey = key.split('_')[0];
-        keysToIgnore.add(plainKey);
+        keysToIgnore.add(key.split('_')[0]);
       }
     });
 
@@ -78,7 +53,6 @@ class _CourseProgressCardState extends State<CourseProgressCard> {
     dates.forEach((keyStr, status) {
       final key = keyStr.toString();
       if (keysToIgnore.contains(key)) return;
-
       final type = types[key]?.toString() ?? (key.endsWith('_Lab') ? 'Lab' : 'Theory');
 
       if (status == 'joined') {
@@ -98,425 +72,64 @@ class _CourseProgressCardState extends State<CourseProgressCard> {
       }
     });
 
-    final double theoryPct = conductedTheory > 0 ? (joinedTheory / conductedTheory) * 100 : 0;
-    final double labPct = conductedLab > 0 ? (joinedLab / conductedLab) * 100 : 0;
-    final bool hasTheory = conductedTheory > 0;
-    final bool hasLab = conductedLab > 0;
+    final classes = conductedTheory + conductedLab;
+    final joined = joinedTheory + joinedLab;
 
-    // Letter grade and status color
-    String grade = 'F';
-    Color gradeColor = const Color(0xFFF43F5E);
-
-    grade = GradeHelper.gradeForMarks(
-      totalObtained,
-      policy: GradeHelper.getPolicyForSemester(courseModel.semesterCode),
-      finalObtained: courseModel.obtFinal,
-      finalMax: courseModel.distFinal,
-    );
-    gradeColor = switch (grade[0]) {
-      'A' => AppColors.primaryCyan,
-      'B' => grade == 'B-' ? const Color(0xFFF59E0B) : const Color(0xFF10B981),
-      'C' => const Color(0xFFF59E0B),
-      _ => const Color(0xFFF43F5E),
-    };
-
-    return GestureDetector(
-      onTapDown: (_) => setState(() => _isPressed = true),
-      onTapUp: (_) => setState(() => _isPressed = false),
-      onTapCancel: () => setState(() => _isPressed = false),
-      onTap: () {
-        HapticFeedback.selectionClick();
-        widget.onTap();
-      },
-      child: AnimatedScale(
-        scale: _isPressed ? 0.98 : 1.0,
-        duration: const Duration(milliseconds: 120),
-        curve: Curves.easeOutCubic,
-        child: Container(
-          padding: const EdgeInsets.all(14.0),
-          decoration: BoxDecoration(
-            color: colors.surfaceNavyBlue,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: colors.isDark
-                  ? Colors.white.withValues(alpha: 0.08)
-                  : colors.borderSubtle,
-              width: 1.2,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: colors.isDark
-                    ? Colors.black.withValues(alpha: 0.3)
-                    : const Color(0xFF0F172A).withValues(alpha: 0.06),
-                blurRadius: 14,
-                offset: const Offset(0, 4),
-              ),
-            ],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Top Row: Code + Percentage & Grade Badge
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Text(
-                      code,
-                      style: GoogleFonts.sora(
-                        color: colors.textPrimary,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.2,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(
-                        '${totalObtained.toStringAsFixed(1)}%',
-                        style: GoogleFonts.sora(
-                          color: gradeColor,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: gradeColor.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: gradeColor.withValues(alpha: 0.35)),
-                        ),
-                        child: Text(
-                          grade,
-                          style: GoogleFonts.sora(
-                            color: gradeColor,
-                            fontSize: 10,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-
-              const SizedBox(height: 3),
-
-              // Course Name
-              Text(
-                name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: GoogleFonts.sora(
-                  color: colors.secondaryText,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-
-              // Attendance Badges
-              if (hasTheory || hasLab) ...[
-                const SizedBox(height: 8),
-                if (hasTheory) ...[
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: (theoryPct >= 80
-                          ? const Color(0xFF10B981)
-                          : theoryPct >= 60
-                              ? const Color(0xFFF59E0B)
-                              : const Color(0xFFEF4444)).withValues(alpha: 0.10),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: (theoryPct >= 80
-                            ? const Color(0xFF10B981)
-                            : theoryPct >= 60
-                                ? const Color(0xFFF59E0B)
-                                : const Color(0xFFEF4444)).withValues(alpha: 0.3),
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.groups_rounded,
-                          size: 11,
-                          color: theoryPct >= 80
-                              ? const Color(0xFF10B981)
-                              : theoryPct >= 60
-                                  ? const Color(0xFFF59E0B)
-                                  : const Color(0xFFEF4444),
-                        ),
-                        const SizedBox(width: 5),
-                        Flexible(
-                          child: Text(
-                            'Theory: ${theoryPct.toStringAsFixed(0)}% ($joinedTheory/$conductedTheory)',
-                            style: GoogleFonts.sora(
-                              color: theoryPct >= 80
-                                  ? const Color(0xFF10B981)
-                                  : theoryPct >= 60
-                                      ? const Color(0xFFF59E0B)
-                                      : const Color(0xFFEF4444),
-                              fontSize: 9,
-                              fontWeight: FontWeight.w800,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-                if (hasLab) ...[
-                  const SizedBox(height: 4),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: (labPct >= 80
-                          ? const Color(0xFF10B981)
-                          : labPct >= 60
-                              ? const Color(0xFFF59E0B)
-                              : const Color(0xFFEF4444)).withValues(alpha: 0.10),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: (labPct >= 80
-                            ? const Color(0xFF10B981)
-                            : labPct >= 60
-                                ? const Color(0xFFF59E0B)
-                                : const Color(0xFFEF4444)).withValues(alpha: 0.3),
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.science_rounded,
-                          size: 11,
-                          color: labPct >= 80
-                              ? const Color(0xFF10B981)
-                              : labPct >= 60
-                                  ? const Color(0xFFF59E0B)
-                                  : const Color(0xFFEF4444),
-                        ),
-                        const SizedBox(width: 5),
-                        Flexible(
-                          child: Text(
-                            'Lab: ${labPct.toStringAsFixed(0)}% ($joinedLab/$conductedLab)',
-                            style: GoogleFonts.sora(
-                              color: labPct >= 80
-                                  ? const Color(0xFF10B981)
-                                  : labPct >= 60
-                                      ? const Color(0xFFF59E0B)
-                                      : const Color(0xFFEF4444),
-                              fontSize: 9,
-                              fontWeight: FontWeight.w800,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ],
-
-              // Progress Bar
-              const SizedBox(height: 10),
-              Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
-                    child: LinearProgressIndicator(
-                      value: (totalObtained / 100).clamp(0.0, 1.0),
-                      backgroundColor: colors.isDark
-                          ? Colors.white.withValues(alpha: 0.08)
-                          : const Color(0xFFE2E8F0),
-                      color: gradeColor,
-                      minHeight: 5,
-                    ),
-                  ),
-                  Positioned(
-                    top: 8,
-                    right: 0,
-                    child: Text(
-                      '100 Max',
-                      style: GoogleFonts.sora(
-                        color: colors.textTertiary,
-                        fontSize: 9,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-
-              // Obtained Marks Breakdown List
-              const SizedBox(height: 12),
-              Expanded(
-                child: _buildMarksList(widget.courseData, colors),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  bool _hasMark(dynamic val) {
-    if (val == null) return false;
-    if (val is String) {
-      final trimmed = val.trim();
-      if (trimmed.isEmpty || trimmed.toLowerCase() == 'null') return false;
-      return double.tryParse(trimmed) != null;
-    }
-    if (val is num) return true;
-    return false;
-  }
-
-  String _formatMark(dynamic val) {
-    if (val == null) return '';
-    final d = double.tryParse(val.toString().trim());
-    if (d == null) return val.toString().trim();
-    if (d == d.roundToDouble()) {
-      return d.toInt().toString();
-    }
-    return d.toStringAsFixed(1);
-  }
-
-  Widget _buildMarksList(Map<String, dynamic> data, EwuColors colors) {
-    final List<Widget> items = [];
-
-    // Quizzes logic
-    final dynamic qArr = data['obt_quizzes'];
-    if (qArr is List && qArr.isNotEmpty) {
-      for (int i = 0; i < qArr.length; i++) {
-        final val = qArr[i];
-        if (_hasMark(val)) {
-          items.add(_buildMarkRow('Quiz ${i + 1}', _formatMark(val), colors));
-        }
-      }
-    }
-
-    // Short Quizzes logic
-    final dynamic sqArr = data['obt_short_quizzes'];
-    if (sqArr is List && sqArr.isNotEmpty) {
-      for (int i = 0; i < sqArr.length; i++) {
-        final val = sqArr[i];
-        if (_hasMark(val)) {
-          items.add(_buildMarkRow('S. Quiz ${i + 1}', _formatMark(val), colors));
-        }
-      }
-    }
-
-    // All possible assessments in standard academic order
-    if (_hasMark(data['obt_mid'])) {
-      items.add(_buildMarkRow('Mid', _formatMark(data['obt_mid']), colors));
-    }
-    if (_hasMark(data['obt_final'])) {
-      items.add(_buildMarkRow('Final', _formatMark(data['obt_final']), colors));
-    }
-    if (_hasMark(data['obt_lab'])) {
-      items.add(_buildMarkRow('Lab', _formatMark(data['obt_lab']), colors));
-    }
-    if (_hasMark(data['obt_assignment'])) {
-      items.add(_buildMarkRow('Assignment', _formatMark(data['obt_assignment']), colors));
-    }
-    if (_hasMark(data['obt_presentation'])) {
-      items.add(_buildMarkRow('Presentation', _formatMark(data['obt_presentation']), colors));
-    }
-    if (_hasMark(data['obt_project'])) {
-      items.add(_buildMarkRow('Project', _formatMark(data['obt_project']), colors));
-    }
-    if (_hasMark(data['obt_viva'])) {
-      items.add(_buildMarkRow('Viva', _formatMark(data['obt_viva']), colors));
-    }
-    if (_hasMark(data['obt_attendance'])) {
-      items.add(_buildMarkRow('Attendance', _formatMark(data['obt_attendance']), colors));
-    }
-    if (_hasMark(data['obt_class_performance'])) {
-      items.add(_buildMarkRow('Class Perf.', _formatMark(data['obt_class_performance']), colors));
-    }
-    if (_hasMark(data['obt_term_paper'])) {
-      items.add(_buildMarkRow('Term Paper', _formatMark(data['obt_term_paper']), colors));
-    }
-    if (_hasMark(data['obt_optional_1'])) {
-      items.add(_buildMarkRow('Optional 1', _formatMark(data['obt_optional_1']), colors));
-    }
-    if (_hasMark(data['obt_optional_2'])) {
-      items.add(_buildMarkRow('Optional 2', _formatMark(data['obt_optional_2']), colors));
-    }
-    if (_hasMark(data['obt_optional_3'])) {
-      items.add(_buildMarkRow('Optional 3', _formatMark(data['obt_optional_3']), colors));
-    }
-
-    if (items.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.only(top: 4.0),
-        child: Text(
-          'Tap to add marks',
-          style: GoogleFonts.sora(
-            color: colors.textTertiary,
-            fontSize: 10.5,
-            fontStyle: FontStyle.italic,
-          ),
-        ),
-      );
-    }
-
-    return RawScrollbar(
-      controller: _scrollController,
-      thumbVisibility: items.length > 8,
-      thickness: 2.5,
-      radius: const Radius.circular(2),
-      thumbColor: colors.primaryCyan.withValues(alpha: 0.45),
-      child: ListView(
-        controller: _scrollController,
-        padding: EdgeInsets.zero,
-        physics: const BouncingScrollPhysics(),
-        children: items,
-      ),
-    );
-  }
-
-  Widget _buildMarkRow(String label, String value, EwuColors colors) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4.0),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    return EwuSurfaceCard(
+      onTap: onTap,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: Text(
-              label,
-              style: GoogleFonts.sora(
-                color: colors.secondaryText,
-                fontSize: 10.5,
-                fontWeight: FontWeight.w600,
+          Text(code, style: EwuText.headline(colors.textPrimary), maxLines: 1, overflow: TextOverflow.ellipsis),
+          const SizedBox(height: 2),
+          Text(
+            name,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: EwuText.label(colors.textSecondary, weight: FontWeight.w400),
+          ),
+          const Spacer(),
+          if (percent != null) ...[
+            Text('${percent.round()}%', style: EwuText.display(colors.textPrimary, tabular: true)),
+            const SizedBox(height: EwuSpace.xs),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: LinearProgressIndicator(
+                value: percent / 100,
+                backgroundColor: colors.surfaceRaised,
+                color: courseModel.needsWork ? colors.error : colors.accent,
+                minHeight: 6,
               ),
+            ),
+            const SizedBox(height: EwuSpace.xs),
+            Text(
+              '${_formatMark(courseModel.totalObtained)} of ${_formatMark(courseModel.totalEvaluated)} marks',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
+              style: EwuText.label(colors.textSecondary, weight: FontWeight.w400, tabular: true),
             ),
-          ),
-          const SizedBox(width: 4),
+          ] else
+            Text('Add marks', style: EwuText.label(colors.accent)),
+          const SizedBox(height: 2),
           Text(
-            value,
-            style: GoogleFonts.sora(
-              color: colors.textPrimary,
-              fontSize: 11.5,
-              fontWeight: FontWeight.w900,
+            classes == 0 ? 'No classes marked yet' : 'In class $joined of $classes',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: EwuText.label(
+              classes > 0 && joined / classes < 0.75 ? colors.error : colors.textSecondary,
+              weight: FontWeight.w400,
             ),
           ),
         ],
       ),
     );
+  }
+
+  static String _formatMark(dynamic val) {
+    if (val == null) return '';
+    final d = double.tryParse(val.toString().trim());
+    if (d == null) return val.toString().trim();
+    if (d == d.roundToDouble()) return d.toInt().toString();
+    return d.toStringAsFixed(1);
   }
 }

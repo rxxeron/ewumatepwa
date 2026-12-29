@@ -11,7 +11,7 @@ class EwuStaggeredColumn extends StatefulWidget {
   const EwuStaggeredColumn({
     super.key,
     required this.children,
-    this.totalDuration = const Duration(milliseconds: 520),
+    this.totalDuration = const Duration(milliseconds: 380),
     this.crossAxisAlignment = CrossAxisAlignment.stretch,
     this.slideOffsetY = 0.05,
   });
@@ -33,8 +33,25 @@ class _EwuStaggeredColumnState extends State<EwuStaggeredColumn>
     )..forward();
   }
 
+  /// One curve per child, kept across rebuilds (each listens to the controller).
+  final List<CurvedAnimation> _curves = [];
+
+  CurvedAnimation _curveFor(int index) {
+    while (_curves.length <= index) {
+      final start = (_curves.length * 0.08).clamp(0.0, 0.55);
+      _curves.add(CurvedAnimation(
+        parent: _controller,
+        curve: Interval(start, (start + 0.45).clamp(0.0, 1.0), curve: Curves.easeOutCubic),
+      ));
+    }
+    return _curves[index];
+  }
+
   @override
   void dispose() {
+    for (final c in _curves) {
+      c.dispose();
+    }
     _controller.dispose();
     super.dispose();
   }
@@ -52,12 +69,7 @@ class _EwuStaggeredColumnState extends State<EwuStaggeredColumn>
     return Column(
       crossAxisAlignment: widget.crossAxisAlignment,
       children: List.generate(count, (index) {
-        final start = (index * 0.08).clamp(0.0, 0.55);
-        final end = (start + 0.45).clamp(0.0, 1.0);
-        final curve = CurvedAnimation(
-          parent: _controller,
-          curve: Interval(start, end, curve: Curves.easeOutCubic),
-        );
+        final curve = _curveFor(index);
 
         return FadeTransition(
           opacity: curve,
@@ -171,37 +183,6 @@ class _EwuPulseDotState extends State<EwuPulseDot>
           ),
         ],
       ),
-    );
-  }
-}
-
-/// Smooth numeric count-up for CGPA, percentages, and credit totals.
-class EwuAnimatedCounter extends StatelessWidget {
-  final double value;
-  final String Function(double) formatter;
-  final TextStyle style;
-  final Duration duration;
-
-  const EwuAnimatedCounter({
-    super.key,
-    required this.value,
-    required this.formatter,
-    required this.style,
-    this.duration = const Duration(milliseconds: 650),
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    if (MediaQuery.disableAnimationsOf(context)) {
-      return Text(formatter(value), style: style);
-    }
-    return TweenAnimationBuilder<double>(
-      tween: Tween<double>(begin: 0, end: value),
-      duration: duration,
-      curve: Curves.easeOutCubic,
-      builder: (context, animatedValue, _) {
-        return Text(formatter(animatedValue), style: style);
-      },
     );
   }
 }

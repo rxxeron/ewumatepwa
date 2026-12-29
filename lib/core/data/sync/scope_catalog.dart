@@ -3,6 +3,10 @@
 /// simply never pulled.
 library;
 
+import '../../utils/normalize.dart';
+
+export '../../utils/normalize.dart' show normSemester, normCourse, semesterOrder, semesterLabel, previousSemester;
+
 enum PullStyle {
   /// Rows written since the cursor, plus tombstones.
   delta,
@@ -26,46 +30,6 @@ class ScopeTable {
   /// Same format as the server's sync.pk_expr(): single column as text, composite joined by '|'.
   String rowIdOf(Map<String, dynamic> row) =>
       pk.length == 1 ? '${row[pk.first]}' : pk.map((c) => '${row[c] ?? ''}').join('|');
-}
-
-/// Canonical semester key used everywhere locally: lowercase, no spaces/dashes/underscores,
-/// name before year ("Fall 2026", "FALL_2026", "2026-fall" -> "fall2026").
-/// Matches CourseUtils.cleanSemester and the server's sync.norm_semester().
-String normSemester(String? s) {
-  final c = (s ?? '').trim().toLowerCase().replaceAll(RegExp(r'[-_\s]'), '');
-  final yearFirst = RegExp(r'^(\d{4})([a-z]+)$').firstMatch(c);
-  return yearFirst == null ? c : '${yearFirst.group(2)}${yearFirst.group(1)}';
-}
-
-/// Canonical course code: uppercase, no spaces/dashes/underscores
-/// ("cse 101", "CSE-101" -> "CSE101"). Matches the server's sync.norm_course().
-String normCourse(String? code) => (code ?? '').trim().toUpperCase().replaceAll(RegExp(r'[-_\s]'), '');
-
-/// The semester before [s] ("spring2027" -> "fall2026"), or null if unparseable.
-/// Bi-semester tracks have no summer.
-String? previousSemester(String? s, {bool biSemester = false}) {
-  final order = semesterOrder(s);
-  if (order == null) return null;
-  final year = order ~/ 10;
-  return switch (order % 10) {
-    1 => 'fall${year - 1}',
-    2 => 'spring$year',
-    _ => biSemester ? 'spring$year' : 'summer$year',
-  };
-}
-
-/// Monotonic chronological key for a semester ("spring2026" -> 20261,
-/// "summer2026" -> 20262, "fall2026" -> 20263), or null if unparseable.
-int? semesterOrder(String? s) {
-  final m = RegExp(r'^(spring|summer|fall)(\d{4})$').firstMatch(normSemester(s));
-  if (m == null) return null;
-  final term = switch (m.group(1)) {
-    'spring' => 1,
-    'summer' => 2,
-    'fall' => 3,
-    _ => 0,
-  };
-  return int.parse(m.group(2)!) * 10 + term;
 }
 
 /// True when [semester] is strictly before [activeSemester] (excludes the
@@ -115,6 +79,14 @@ class ScopeCatalog {
     ScopeTable('course_metadata', pk: ['code']),
   ];
 
+  /// app_config on its own (E1), so a reference change no longer re-downloads
+  /// it. Only used when the server lists the `config` scope in sync_check;
+  /// until then app_config comes with `reference`. Both write the same local
+  /// table, so whichever pulls last wins.
+  static const configTables = <ScopeTable>[
+    ScopeTable('app_config', pk: ['key'], style: PullStyle.full),
+  ];
+
   /// Admin screen locks. Own scope, so a device that has never pulled it does so
   /// on its next sync, and a server without it fails only this scope.
   static const lockTables = <ScopeTable>[
@@ -135,7 +107,10 @@ class ScopeCatalog {
 
   /// Tables of a scope. [semesterTables] = server's list of existing per-semester tables
   /// (from sync_check), so a missing `calendar_<sem>_phrm_llb` is never requested.
-  static List<ScopeTable> tablesFor(String scope, {Set<String> semesterTables = const {}}) {
+  /// [hasConfigScope]: the server publishes app_config in its own `config`
+  /// scope, so `reference` leaves it out.
+  static List<ScopeTable> tablesFor(String scope,
+      {Set<String> semesterTables = const {}, bool hasConfigScope = false}) {
     final kind = scope.split(':').first;
     final arg = scope.contains(':') ? scope.substring(scope.indexOf(':') + 1) : '';
     switch (kind) {
@@ -146,7 +121,11 @@ class ScopeCatalog {
       case 'meta':
         return metaTables;
       case 'reference':
-        return referenceTables;
+        return hasConfigScope
+            ? [for (final t in referenceTables) if (t.server != 'app_config') t]
+            : referenceTables;
+      case 'config':
+        return configTables;
       case 'locks':
         return lockTables;
       case 'faculty':

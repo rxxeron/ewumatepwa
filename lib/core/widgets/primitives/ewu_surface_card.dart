@@ -3,8 +3,8 @@ import 'package:flutter/services.dart';
 import '../../theme/ewu_theme_extension.dart';
 import '../../theme/ewu_tokens.dart';
 
-/// A modern, tactile bento card component with crisp 1px border depth,
-/// smooth spring-scale press physics, and semantic theme awareness.
+/// A plain card: told apart from the page by its fill, with a border only for
+/// keyboard focus or when a screen asks for one.
 class EwuSurfaceCard extends StatefulWidget {
   final Widget child;
   final VoidCallback? onTap;
@@ -14,9 +14,6 @@ class EwuSurfaceCard extends StatefulWidget {
   final Color? backgroundColor;
   final Color? borderColor;
   final double borderWidth;
-  final Color? glowColor;
-  final double glowAlpha;
-  final double glowBlur;
 
   const EwuSurfaceCard({
     super.key,
@@ -28,9 +25,6 @@ class EwuSurfaceCard extends StatefulWidget {
     this.backgroundColor,
     this.borderColor,
     this.borderWidth = 1.0,
-    this.glowColor,
-    this.glowAlpha = 0.0,
-    this.glowBlur = 16.0,
   });
 
   @override
@@ -39,6 +33,12 @@ class EwuSurfaceCard extends StatefulWidget {
 
 class _EwuSurfaceCardState extends State<EwuSurfaceCard> {
   bool _isPressed = false;
+  bool _focused = false;
+
+  void _activate() {
+    HapticFeedback.selectionClick();
+    widget.onTap!();
+  }
 
   void _handleTapDown(TapDownDetails _) {
     if (widget.onTap != null) {
@@ -62,7 +62,8 @@ class _EwuSurfaceCardState extends State<EwuSurfaceCard> {
   Widget build(BuildContext context) {
     final colors = context.ewuColors;
     final bgColor = widget.backgroundColor ?? colors.surfaceNavyBlue;
-    final bColor = widget.borderColor ?? colors.borderSubtle;
+    // Keyboard focus shows as an accent border.
+    final bColor = _focused ? colors.accent : (widget.borderColor ?? Colors.transparent);
 
     Widget cardContent = Container(
       margin: widget.margin,
@@ -71,35 +72,35 @@ class _EwuSurfaceCardState extends State<EwuSurfaceCard> {
         color: bgColor,
         borderRadius: BorderRadius.circular(widget.borderRadius),
         border: Border.all(color: bColor, width: widget.borderWidth),
-        boxShadow: widget.glowAlpha > 0 && widget.glowColor != null
-            ? [
-                BoxShadow(
-                  color: widget.glowColor!.withValues(alpha: widget.glowAlpha),
-                  blurRadius: widget.glowBlur,
-                  spreadRadius: 0,
-                  offset: const Offset(0, 4),
-                ),
-              ]
-            : null,
       ),
       child: widget.child,
     );
 
     if (widget.onTap != null) {
-      return GestureDetector(
-        onTapDown: _handleTapDown,
-        onTapUp: _handleTapUp,
-        onTapCancel: _handleTapCancel,
-        onTap: () {
-          HapticFeedback.selectionClick();
-          widget.onTap!();
+      // Focusable and activated by Enter or Space, like an InkWell.
+      return FocusableActionDetector(
+        mouseCursor: SystemMouseCursors.click,
+        onShowFocusHighlight: (v) => setState(() => _focused = v),
+        actions: {
+          // Space sends ActivateIntent; Enter sends ButtonActivateIntent on web.
+          ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) => _activate()),
+          ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(onInvoke: (_) => _activate()),
         },
-        behavior: HitTestBehavior.opaque,
-        child: AnimatedScale(
-          scale: _isPressed ? 0.98 : 1.0,
-          duration: const Duration(milliseconds: 120),
-          curve: Curves.easeOutCubic,
-          child: cardContent,
+        child: Semantics(
+          button: true,
+          child: GestureDetector(
+            onTapDown: _handleTapDown,
+            onTapUp: _handleTapUp,
+            onTapCancel: _handleTapCancel,
+            onTap: _activate,
+            behavior: HitTestBehavior.opaque,
+            child: AnimatedScale(
+              scale: _isPressed ? 0.98 : 1.0,
+              duration: const Duration(milliseconds: 120),
+              curve: Curves.easeOutCubic,
+              child: cardContent,
+            ),
+          ),
         ),
       );
     }

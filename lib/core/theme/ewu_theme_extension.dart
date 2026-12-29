@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
-import 'app_colors.dart';
 import 'ewu_tokens.dart';
 
 @immutable
 class EwuColors extends ThemeExtension<EwuColors> {
+  /// The palette on screen now. The app sets it before it builds (see main.dart).
+  static EwuColors current = light;
+
   final Color primaryNavy;
   final Color surfaceNavyBlue;
   final Color surfaceElevated;
@@ -34,6 +36,18 @@ class EwuColors extends ThemeExtension<EwuColors> {
   Color get accentAlert => error;
   Color get accentAmber => warning;
   Color get surfaceCardNavy => surfaceElevated;
+
+  /// Text and icons on [accent].
+  Color get onAccent => isDark ? const Color(0xFF06203F) : const Color(0xFFFFFFFF);
+
+  /// Quiet fill behind something selected.
+  Color get accentTint => isDark ? const Color(0xFF17365C) : const Color(0xFFDDEEFF);
+
+  /// Quiet fill behind a delete or sign-out button.
+  Color get errorTint => isDark ? const Color(0xFF571F1C) : const Color(0xFFFFE0DA);
+
+  /// Cards are told apart by their fill, so shadows stay almost invisible.
+  Color get shadow => isDark ? const Color(0x33000000) : const Color(0x0A251C3B);
 
   EwuTone get accentTone => _tone(primaryCyan);
   EwuTone get successTone => _tone(success);
@@ -78,40 +92,40 @@ class EwuColors extends ThemeExtension<EwuColors> {
   });
 
   static const dark = EwuColors(
-    primaryNavy: AppColors.primaryNavy, // #090C14 Obsidian
-    surfaceNavyBlue: AppColors.surfaceNavyBlue, // #101521
-    surfaceElevated: AppColors.surfaceElevated, // #171E2E
-    primaryCyan: AppColors.primaryCyan, // #22D3EE
-    secondarySoftBlue: AppColors.secondarySoftBlue, // #818CF8
-    borderSubtle: Color(0x14FFFFFF), // white 8% hairline
-    borderFocus: AppColors.primaryCyan,
-    primaryText: AppColors.primaryText, // #F8FAFC
-    secondaryText: AppColors.secondaryText, // #94A3B8
-    tertiaryText: AppColors.mutedText, // #64748B
-    success: AppColors.success,
-    warning: AppColors.warning,
-    error: AppColors.error,
-    academic: AppColors.academic,
-    info: AppColors.info,
+    primaryNavy: Color(0xFF17112A),
+    surfaceNavyBlue: Color(0xFF221A3A),
+    surfaceElevated: Color(0xFF31274E),
+    primaryCyan: Color(0xFF7DB9FF),
+    secondarySoftBlue: Color(0xFF7DB9FF),
+    borderSubtle: Color(0xFF42375F),
+    borderFocus: Color(0xFF7DB9FF),
+    primaryText: Color(0xFFFBF6FF),
+    secondaryText: Color(0xFFC5BADC),
+    tertiaryText: Color(0xFF9C90B8),
+    success: Color(0xFF7FE0CE),
+    warning: Color(0xFFFFDD7A),
+    error: Color(0xFFFFA193),
+    academic: Color(0xFFCDBDF7),
+    info: Color(0xFF7DB9FF),
     isDark: true,
   );
 
   static const light = EwuColors(
-    primaryNavy: Color(0xFFF6F8FC), // Cool Alabaster
-    surfaceNavyBlue: Color(0xFFFFFFFF), // Pure White Bento Card
-    surfaceElevated: Color(0xFFEEF2F8), // Soft Slate Surface
-    primaryCyan: Color(0xFF0891B2), // High-contrast Deep Cyan
-    secondarySoftBlue: Color(0xFF4F46E5), // Crisp Indigo
-    borderSubtle: Color(0x120F172A), // Slate 7% hairline
-    borderFocus: Color(0xFF0891B2),
-    primaryText: Color(0xFF0F172A), // Slate 900
-    secondaryText: Color(0xFF475569), // Slate 600
-    tertiaryText: Color(0xFF64748B), // Slate 500
-    success: Color(0xFF059669),
-    warning: Color(0xFFD97706),
-    error: Color(0xFFDC2626),
-    academic: Color(0xFF7C3AED),
-    info: Color(0xFF0284C7),
+    primaryNavy: Color(0xFFFFF9F0),
+    surfaceNavyBlue: Color(0xFFFFFFFF),
+    surfaceElevated: Color(0xFFF4ECE6),
+    primaryCyan: Color(0xFF1561BD),
+    secondarySoftBlue: Color(0xFF1561BD),
+    borderSubtle: Color(0xFFE9DFE0),
+    borderFocus: Color(0xFF1561BD),
+    primaryText: Color(0xFF251C3B),
+    secondaryText: Color(0xFF5B5074),
+    tertiaryText: Color(0xFF7B6F93),
+    success: Color(0xFF0A7567),
+    warning: Color(0xFF8A5A00),
+    error: Color(0xFFA3231A),
+    academic: Color(0xFF573C9E),
+    info: Color(0xFF1561BD),
     isDark: false,
   );
 
@@ -179,6 +193,6 @@ class EwuColors extends ThemeExtension<EwuColors> {
 }
 
 extension EwuThemeContext on BuildContext {
-  EwuColors get ewuColors => Theme.of(this).extension<EwuColors>() ?? EwuColors.dark;
+  EwuColors get ewuColors => Theme.of(this).extension<EwuColors>() ?? EwuColors.current;
   bool get isDarkMode => Theme.of(this).brightness == Brightness.dark;
 }

@@ -37,42 +37,10 @@ class TimeUtils {
     }
   }
 
-  /// Converts weekday (1=Monday, 2=Tuesday, ..., 7=Sunday) to single-letter code
-  /// Returns: 'M', 'T', 'W', 'R', 'F', 'A', 'S' or empty string for invalid
-  static String getDayLetter(int weekday) {
-    switch (weekday) {
-      case 1:
-        return 'M'; // Monday
-      case 2:
-        return 'T'; // Tuesday
-      case 3:
-        return 'W'; // Wednesday
-      case 4:
-        return 'R'; // Thursday
-      case 5:
-        return 'F'; // Friday
-      case 6:
-        return 'A'; // Saturday
-      case 7:
-        return 'S'; // Sunday
-      default:
-        return '';
-    }
-  }
-
   /// Extracts the numeric part of a time string (e.g. "08:30" from "08:30 AM").
   static String extractTimeNumber(String timeStr) {
     if (timeStr.isEmpty) return "--";
     return timeStr.split(" ").first;
-  }
-
-  /// Extracts the AM/PM part of a time string.
-  static String extractAmPm(String timeStr) {
-    if (timeStr.isEmpty) return "";
-    final upper = timeStr.toUpperCase();
-    if (upper.contains("PM")) return "PM";
-    if (upper.contains("AM")) return "AM";
-    return "";
   }
 
   /// Returns a greeting based on the current time.

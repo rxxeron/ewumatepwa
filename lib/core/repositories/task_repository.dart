@@ -2,13 +2,11 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:flutter/foundation.dart';
 import 'package:ewumate/core/models/task.dart';
 import 'package:ewumate/core/models/notification.dart';
-import 'package:ewumate/core/providers/academic_providers.dart';
 import 'package:ewumate/core/repositories/auth_repository.dart';
 import 'package:ewumate/core/data/data_providers.dart';
 import 'package:ewumate/core/data/db/app_database.dart';
 import 'package:ewumate/core/data/repos/local_writer.dart';
 import 'package:ewumate/core/data/sync/outbox.dart';
-import 'package:ewumate/core/data/sync/scope_catalog.dart';
 
 part 'task_repository.g.dart';
 
@@ -42,14 +40,6 @@ class TaskRepository {
 
   List<Task> _mine(List<Map<String, dynamic>> rows, String userId) =>
       rows.where((r) => r['user_id'] == userId).map(_parse).whereType<Task>().toList()..sort(_byDue);
-
-  Future<List<Task>> getActiveTasks(String userId, {String? semesterCode}) async {
-    final sem = semesterCode == null ? null : normSemester(semesterCode);
-    return _mine(await _db.getRows('tasks'), userId)
-        .where((t) => !t.isCompleted)
-        .where((t) => sem == null || t.semesterCode == null || normSemester(t.semesterCode) == sem)
-        .toList();
-  }
 
   /// All of the user's tasks, updating live on every local change or sync.
   Stream<List<Task>> streamUserTasks(String userId, String semesterCode) =>
@@ -95,14 +85,6 @@ class TaskRepository {
 @riverpod
 TaskRepository taskRepository(Ref ref) {
   return TaskRepository(ref.watch(appDatabaseProvider), ref.watch(outboxProvider));
-}
-
-@riverpod
-Future<List<Task>> activeTasksConfig(Ref ref) async {
-  final user = ref.watch(currentUserProvider);
-  if (user == null) return [];
-  final semCode = await ref.watch(currentSemesterCodeProvider.future);
-  return ref.watch(taskRepositoryProvider).getActiveTasks(user.id, semesterCode: semCode);
 }
 
 @Riverpod(keepAlive: true)

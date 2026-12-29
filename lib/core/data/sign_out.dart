@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import '../theme/ewu_theme_extension.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../repositories/auth_repository.dart';
 import 'data_providers.dart';
+import '../theme/app_colors.dart';
 
 /// Signs out without silently losing offline edits: tries to send queued
 /// changes first and asks before discarding any that could not be sent.
@@ -26,19 +28,19 @@ Future<bool> signOutSafely(BuildContext context, WidgetRef ref) async {
     final discard = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A1D24),
-        title: const Text('Unsynced changes', style: TextStyle(color: Colors.white)),
+        backgroundColor: AppColors.surfaceElevated,
+        title: Text('Unsynced changes', style: TextStyle(color: context.ewuColors.textPrimary)),
         content: Text(
           '$pending change${pending == 1 ? '' : 's'} made offline ha${pending == 1 ? 's' : 've'} not reached the '
           'server yet. Signing out now will lose ${pending == 1 ? 'it' : 'them'}.\n\n'
           'Connect to the internet and wait a moment to keep ${pending == 1 ? 'it' : 'them'}.',
-          style: const TextStyle(color: Colors.white70),
+          style: TextStyle(color: context.ewuColors.textSecondary),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Stay signed in')),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Sign out anyway', style: TextStyle(color: Colors.redAccent)),
+            child: Text('Sign out anyway', style: TextStyle(color: context.ewuColors.error)),
           ),
         ],
       ),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../core/theme/ewu_theme_extension.dart';
+import '../../../core/theme/app_colors.dart';
 
 class DashboardExamTimeline extends StatelessWidget {
   final List<Map<String, dynamic>> tasks;
@@ -35,7 +36,7 @@ class DashboardExamTimeline extends StatelessWidget {
       children: [
         Row(
           children: [
-            const Icon(Icons.av_timer_rounded, color: Color(0xFFF43F5E), size: 20),
+            Icon(Icons.av_timer_rounded, color: context.ewuColors.error, size: 20),
             const SizedBox(width: 8),
             Text(
               "Exam Timeline",
@@ -64,16 +65,15 @@ class DashboardExamTimeline extends StatelessWidget {
           }
 
           final isFinal = exam['type'] == 'Final Exam';
-          final color = isFinal ? Colors.pinkAccent : Colors.orangeAccent;
-          final label = isFinal ? "FINAL EXAM" : "MIDTERM";
+          final color = isFinal ? AppColors.academic : context.ewuColors.warning;
+          final label = isFinal ? 'Final exam' : 'Midterm';
 
           return Container(
             margin: const EdgeInsets.only(bottom: 10),
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: colors.surfaceNavyBlue.withValues(alpha: colors.isDark ? 0.75 : 0.95),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: color.withValues(alpha: 0.35)),
+              color: colors.surfaceNavyBlue,
+              borderRadius: BorderRadius.circular(20),
             ),
             child: InkWell(
               onTap: () => onExamTap(exam),
@@ -100,9 +100,9 @@ class DashboardExamTimeline extends StatelessWidget {
                           ),
                           child: Text(
                             label,
-                            style: GoogleFonts.sora(
+                            style: GoogleFonts.inter(
                               color: color,
-                              fontSize: 9,
+                              fontSize: 12,
                               fontWeight: FontWeight.w900,
                               letterSpacing: 1,
                             ),
@@ -119,7 +119,7 @@ class DashboardExamTimeline extends StatelessWidget {
                         ),
                         Text(
                           exam['title']?.toString() ?? '',
-                          style: GoogleFonts.sora(
+                          style: GoogleFonts.inter(
                             color: colors.secondaryText,
                             fontSize: 12,
                           ),
@@ -135,9 +135,9 @@ class DashboardExamTimeline extends StatelessWidget {
                     ),
                     child: Text(
                       countdown,
-                      style: GoogleFonts.sora(
+                      style: GoogleFonts.inter(
                         color: color,
-                        fontSize: 11,
+                        fontSize: 12,
                         fontWeight: FontWeight.bold,
                       ),
                     ),

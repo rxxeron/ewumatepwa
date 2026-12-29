@@ -1,10 +1,15 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:url_launcher/url_launcher.dart' as url_launcher;
 import '../../../core/services/fcm_service.dart';
 import '../../../core/theme/ewu_theme_extension.dart';
+import '../../academics/academics_screen.dart';
+import '../../../core/web/pwa_bridge.dart';
+import '../../../core/web/pwa_controller.dart';
 
 class DashboardBannerTray extends ConsumerStatefulWidget {
   final bool showUpdateBanner;
@@ -13,7 +18,6 @@ class DashboardBannerTray extends ConsumerStatefulWidget {
   final bool showAdvisingBanner;
   final VoidCallback onAdvisingTap;
   final Map<String, dynamic>? semConfig;
-  final String? holidayTitle;
 
   const DashboardBannerTray({
     super.key,
@@ -23,31 +27,55 @@ class DashboardBannerTray extends ConsumerStatefulWidget {
     required this.showAdvisingBanner,
     required this.onAdvisingTap,
     this.semConfig,
-    this.holidayTitle,
   });
 
   @override
   ConsumerState<DashboardBannerTray> createState() => _DashboardBannerTrayState();
 }
 
-class _DashboardBannerTrayState extends ConsumerState<DashboardBannerTray> {
+class _DashboardBannerTrayState extends ConsumerState<DashboardBannerTray> with WidgetsBindingObserver {
   bool _isExpanded = false;
   bool _isNotificationPermissionGranted = true;
+  bool _installDismissed = false;
   bool _isNotificationBannerDismissed = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _checkNotificationPermission();
   }
 
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _checkNotificationPermission();
+    }
+  }
+
   Future<void> _checkNotificationPermission() async {
-    try {
+    if (kIsWeb) {
+      // iPhones only allow notifications once the website is on the Home Screen.
+      if (pwaIsIOS() && !pwaIsStandalone()) return;
       final granted = await ref.read(fcmServiceProvider).isPermissionGranted();
+      if (mounted) setState(() => _isNotificationPermissionGranted = granted);
+      return;
+    }
+    try {
+      final status = await Permission.notification.status;
       if (mounted) {
         setState(() {
-          _isNotificationPermissionGranted = granted;
+          _isNotificationPermissionGranted = status.isGranted;
         });
+      }
+      if (status.isGranted) {
+        ref.read(fcmServiceProvider).syncToken();
       }
     } catch (_) {}
   }
@@ -57,35 +85,44 @@ class _DashboardBannerTrayState extends ConsumerState<DashboardBannerTray> {
     final colors = context.ewuColors;
     final List<Widget> activeBanners = [];
 
-    // 0. Holiday Announcement Banner (Prominent celebratory alert)
-    if (widget.holidayTitle != null && widget.holidayTitle!.isNotEmpty) {
+    // Website: add it to the Home Screen
+    final pwa = ref.watch(pwaControllerProvider);
+    if (kIsWeb && !_installDismissed && !pwa.isStandalone && (pwa.isInstallable || pwa.isIOS)) {
       activeBanners.add(_buildAlertCard(
         context,
-        icon: Icons.celebration_rounded,
-        iconColor: const Color(0xFFFBBF24),
-        title: "University Holiday Today",
-        subtitle: "${widget.holidayTitle!} • Campus is closed & regular classes are suspended.",
-        actionLabel: "Calendar",
-        onAction: () => context.push('/academic-calendar'),
+        icon: Icons.add_to_home_screen_rounded,
+        iconColor: context.ewuColors.accent,
+        title: 'Add EWUmate to your Home Screen',
+        subtitle: pwa.isInstallable
+            ? 'It opens like an app and can send you notifications.'
+            : 'It opens like an app and can send you notifications. Tap Share in Safari, then Add to Home Screen.',
+        actionLabel: pwa.isInstallable ? 'Add' : 'Got it',
+        onAction: () async {
+          if (pwa.isInstallable) {
+            await ref.read(pwaControllerProvider.notifier).installApp();
+          } else {
+            setState(() => _installDismissed = true);
+          }
+        },
+        onDismiss: () => setState(() => _installDismissed = true),
       ));
     }
 
-    // 0. Notification Permission Banner (Prompt if not granted in PWA/browser)
+    // 0. Notification Permission Banner (Top priority alert if disabled)
     if (!_isNotificationPermissionGranted && !_isNotificationBannerDismissed) {
       activeBanners.add(_buildAlertCard(
         context,
         icon: Icons.notifications_off_rounded,
-        iconColor: const Color(0xFFF59E0B),
+        iconColor: context.ewuColors.warning,
         title: "Notifications are Disabled",
         subtitle: "Enable notifications to receive class routines, exam alerts & announcements.",
         actionLabel: "Enable",
         onAction: () async {
-          final granted = await ref.read(fcmServiceProvider).requestPermissionAndRegister();
-          if (mounted) {
-            setState(() {
-              _isNotificationPermissionGranted = granted;
-            });
-          }
+          await ref.read(fcmServiceProvider).promptNotificationPermission(
+            context: context,
+            showSettingsDialog: true,
+          );
+          await _checkNotificationPermission();
         },
         onDismiss: () => setState(() => _isNotificationBannerDismissed = true),
       ));
@@ -96,7 +133,7 @@ class _DashboardBannerTrayState extends ConsumerState<DashboardBannerTray> {
       activeBanners.add(_buildAlertCard(
         context,
         icon: Icons.system_update_rounded,
-        iconColor: const Color(0xFF10B981),
+        iconColor: context.ewuColors.success,
         title: "App Update Available",
         subtitle: "A new version of EWUMate is ready with improvements.",
         actionLabel: "Update",
@@ -105,19 +142,20 @@ class _DashboardBannerTrayState extends ConsumerState<DashboardBannerTray> {
       ));
     }
 
-
     // 3. Advising Banner
     if (widget.showAdvisingBanner) {
       activeBanners.add(_buildAlertCard(
         context,
         icon: Icons.school_rounded,
-        iconColor: const Color(0xFFF59E0B),
+        iconColor: context.ewuColors.warning,
         title: "Advising Season Active",
-        subtitle: "Check course prerequisites and plan next semester.",
+        subtitle: "See section faculty and line up your choices in the Sniper.",
         actionLabel: "Open Advising",
         onAction: widget.onAdvisingTap,
       ));
     }
+
+
 
     // 4. Semester Transition Banner
     if (widget.semConfig != null) {
@@ -131,11 +169,11 @@ class _DashboardBannerTrayState extends ConsumerState<DashboardBannerTray> {
           activeBanners.add(_buildAlertCard(
             context,
             icon: Icons.grade_rounded,
-            iconColor: const Color(0xFF8B5CF6),
+            iconColor: context.ewuColors.academic,
             title: "Grade Submission Window",
             subtitle: "Faculty grades are currently being finalized.",
             actionLabel: "View Results",
-            onAction: () {},
+            onAction: () => context.push(AcademicsRoutes.tab(AcademicsTab.results)),
           ));
         }
       }
@@ -179,9 +217,9 @@ class _DashboardBannerTrayState extends ConsumerState<DashboardBannerTray> {
                       _isExpanded
                           ? "Collapse alerts"
                           : "+${activeBanners.length - 1} more alert${activeBanners.length > 2 ? 's' : ''}",
-                      style: GoogleFonts.sora(
+                      style: GoogleFonts.inter(
                         color: colors.primaryCyan,
-                        fontSize: 11,
+                        fontSize: 12,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -215,16 +253,8 @@ class _DashboardBannerTrayState extends ConsumerState<DashboardBannerTray> {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: colors.surfaceNavyBlue.withValues(alpha: colors.isDark ? 0.72 : 0.90),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: iconColor.withValues(alpha: 0.35), width: 1),
-        boxShadow: [
-          BoxShadow(
-            color: iconColor.withValues(alpha: 0.08),
-            blurRadius: 12,
-            offset: const Offset(0, 2),
-          ),
-        ],
+        color: colors.surfaceNavyBlue,
+        borderRadius: BorderRadius.circular(20),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -245,7 +275,7 @@ class _DashboardBannerTrayState extends ConsumerState<DashboardBannerTray> {
               children: [
                 Text(
                   title,
-                  style: GoogleFonts.sora(
+                  style: GoogleFonts.inter(
                     color: colors.primaryText,
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
@@ -255,9 +285,9 @@ class _DashboardBannerTrayState extends ConsumerState<DashboardBannerTray> {
                   const SizedBox(height: 2),
                   Text(
                     subtitle,
-                    style: GoogleFonts.sora(
+                    style: GoogleFonts.inter(
                       color: colors.secondaryText,
-                      fontSize: 11,
+                      fontSize: 12,
                       fontWeight: FontWeight.w400,
                     ),
                     maxLines: 2,
@@ -277,13 +307,12 @@ class _DashboardBannerTrayState extends ConsumerState<DashboardBannerTray> {
                 decoration: BoxDecoration(
                   color: iconColor.withValues(alpha: 0.18),
                   borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: iconColor.withValues(alpha: 0.4)),
                 ),
                 child: Text(
                   actionLabel,
-                  style: GoogleFonts.sora(
+                  style: GoogleFonts.inter(
                     color: iconColor,
-                    fontSize: 11,
+                    fontSize: 12,
                     fontWeight: FontWeight.w700,
                   ),
                 ),

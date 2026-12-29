@@ -3,12 +3,20 @@ import 'package:posthog_flutter/posthog_flutter.dart';
 
 import '../config/supabase_config.dart';
 
-/// Centralized PostHog telemetry & error-tracking service for EWUmate PWA.
+/// Centralized PostHog telemetry & error-tracking service for EWUmate.
+///
+/// Captures:
+/// - App lifecycle events (opened, backgrounded, installed, updated)
+/// - Screen views & route transitions via [PosthogObserver] on GoRouter
+/// - Unhandled Flutter, PlatformDispatcher, and Isolate errors
+/// - Custom events & caught non-fatal errors via [trackEvent] / [recordError]
 class TelemetryService {
   TelemetryService._();
 
   static bool _initialized = false;
 
+  /// Initializes PostHog once at app boot. Safe to call in parallel with other
+  /// startup tasks; never throws into the boot sequence.
   static Future<void> init() async {
     if (_initialized) return;
 
@@ -37,6 +45,7 @@ class TelemetryService {
     }
   }
 
+  /// Links subsequent telemetry and error events to the signed-in user.
   static Future<void> identifyUser(
     String userId, {
     String? email,
@@ -58,6 +67,7 @@ class TelemetryService {
     }
   }
 
+  /// Clears user identity on sign-out so future events are anonymous.
   static Future<void> resetUser() async {
     if (!_initialized) return;
     try {
@@ -67,6 +77,7 @@ class TelemetryService {
     }
   }
 
+  /// Records a named product event (e.g. `portal_sync_completed`).
   static Future<void> trackEvent(
     String eventName, {
     Map<String, Object>? properties,
@@ -85,6 +96,7 @@ class TelemetryService {
     }
   }
 
+  /// Records a caught non-fatal exception with optional context metadata.
   static Future<void> recordError(
     Object error,
     StackTrace? stackTrace, {

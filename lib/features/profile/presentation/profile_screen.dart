@@ -1,8 +1,10 @@
+import 'package:ewumate/core/academics/academic_stats_providers.dart';
+import '../../../core/services/storage_service.dart';
+import '../../../core/widgets/storage_image.dart';
 import 'dart:async';
-import 'dart:io';
 import 'package:flutter/foundation.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import '../../../core/theme/ewu_theme_extension.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -18,9 +20,24 @@ import '../../../core/utils/error_utils.dart';
 import '../../../core/utils/refresh_utils.dart';
 import '../../../core/widgets/onboarding_overlay.dart';
 import '../../../core/constants/onboarding_steps.dart';
+import '../../../core/widgets/animations/skeleton_loader.dart';
+import '../../../core/widgets/app_feedback.dart';
+import '../../../core/widgets/primitives/ewu_empty_state.dart';
+import 'feedback_sheet.dart';
+import 'widgets/profile_sections.dart';
+import '../../../core/widgets/ewu_campus.dart';
+import '../../../core/theme/theme_mode.dart';
+import '../../../core/theme/ewu_tokens.dart';
+import 'package:flutter/services.dart';
+import '../../../core/utils/normalize.dart';
+import '../../../core/widgets/ewumate_app_bar.dart';
+import '../../../core/widgets/primitives/ewu_pill_button.dart';
+import '../../../core/utils/formatters.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
-  const ProfileScreen({super.key});
+  /// 'new' or 'history' opens the feedback sheet on that tab (old /feedback links).
+  final String? openFeedback;
+  const ProfileScreen({super.key, this.openFeedback});
 
   @override
   ConsumerState<ProfileScreen> createState() => _ProfileScreenState();
@@ -35,13 +52,16 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     // No polling: this screen's data is local and updates when the sync engine pulls a change.
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        OnboardingOverlay.show(
-          context: context,
-          featureKey: OnboardingSteps.profileKey,
-          steps: OnboardingSteps.profile,
-        );
+      if (!mounted) return;
+      if (widget.openFeedback != null) {
+        showFeedbackSheet(context, openHistory: widget.openFeedback == 'history');
+        return;
       }
+      OnboardingOverlay.show(
+        context: context,
+        featureKey: OnboardingSteps.profileKey,
+        steps: OnboardingSteps.profile,
+      );
     });
   }
 
@@ -58,15 +78,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         backgroundColor: AppColors.surfaceNavyBlue,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
+          side: BorderSide(color: context.ewuColors.textPrimary.withValues(alpha: 0.1)),
         ),
         title: Text(
           'Sign Out',
-          style: GoogleFonts.sora(color: Colors.white, fontWeight: FontWeight.bold),
+          style: GoogleFonts.sora(color: context.ewuColors.textPrimary, fontWeight: FontWeight.bold),
         ),
         content: Text(
           'Are you sure you want to sign out from EWUmate?',
-          style: GoogleFonts.sora(color: AppColors.secondaryText, fontSize: 13),
+          style: GoogleFonts.inter(color: AppColors.secondaryText, fontSize: 13),
         ),
         actions: [
           TextButton(
@@ -92,62 +112,61 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     }
   }
 
-  String _formatSemester(String? semester) {
-    if (semester == null || semester.isEmpty) return "Unknown";
-    return semester
-        .replaceAll('_', ' ')
-        .split(' ')
-        .map((word) {
-          if (word.isEmpty) return '';
-          return word[0].toUpperCase() + word.substring(1).toLowerCase();
-        })
-        .join(' ');
-  }
-
   Future<void> _editField(
     String title,
     String currentValue,
-    Future<void> Function(String) onSave,
-  ) async {
+    Future<void> Function(String) onSave, {
+    String? Function(String?)? validator,
+    TextInputFormatter? formatter,
+    TextInputType? keyboardType,
+  }) async {
     final controller = TextEditingController(text: currentValue);
+    final formKey = GlobalKey<FormState>();
     final newValue = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: AppColors.surfaceNavyBlue,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(18),
-          side: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
+          side: BorderSide(color: context.ewuColors.textPrimary.withValues(alpha: 0.1)),
         ),
         title: Text(
           'Edit $title',
-          style: GoogleFonts.sora(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+          style: GoogleFonts.sora(color: context.ewuColors.textPrimary, fontWeight: FontWeight.bold, fontSize: 16),
         ),
-        content: TextField(
+        content: Form(
+          key: formKey,
+          child: TextFormField(
           controller: controller,
-          style: GoogleFonts.sora(color: Colors.white, fontSize: 14),
+          validator: validator,
+          keyboardType: keyboardType,
+          inputFormatters: [if (formatter != null) formatter],
+          style: GoogleFonts.inter(color: context.ewuColors.textPrimary, fontSize: 14),
           decoration: InputDecoration(
             hintText: 'Enter new $title',
-            hintStyle: GoogleFonts.sora(color: Colors.white24, fontSize: 13),
+            hintStyle: GoogleFonts.inter(color: context.ewuColors.borderSubtle, fontSize: 13),
             filled: true,
             fillColor: AppColors.primaryNavy.withValues(alpha: 0.5),
             contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
+              borderSide: BorderSide(color: context.ewuColors.textPrimary.withValues(alpha: 0.1)),
             ),
             focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(color: AppColors.primaryCyan),
+              borderSide: BorderSide(color: AppColors.primaryCyan),
             ),
           ),
-        ),
+        )),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
             child: Text('Cancel', style: GoogleFonts.sora(color: AppColors.secondaryText)),
           ),
           FilledButton(
-            onPressed: () => Navigator.of(context).pop(controller.text.trim()),
+            onPressed: () {
+              if (formKey.currentState!.validate()) Navigator.of(context).pop(controller.text.trim());
+            },
             style: FilledButton.styleFrom(
               backgroundColor: AppColors.primaryCyan,
               foregroundColor: AppColors.primaryNavy,
@@ -167,24 +186,40 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         await onSave(newValue);
         if (mounted) {
           setState(() {});
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('$title updated successfully!', style: GoogleFonts.sora()),
-              backgroundColor: AppColors.success,
-            ),
-          );
+          showAppSnackBar(context, '$title updated successfully!', kind: AppSnackKind.success);
         }
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(AuthErrorUtils.getFriendlyMessage(e), style: GoogleFonts.sora()),
-              backgroundColor: AppColors.error,
-            ),
-          );
+          showAppSnackBar(context, AuthErrorUtils.getFriendlyMessage(e), kind: AppSnackKind.error);
         }
       }
     }
+  }
+
+  void _pickAppearance() {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheet) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final mode in ThemeMode.values)
+              ListTile(
+                title: Text(mode.label, style: EwuText.body(sheet.ewuColors.textPrimary)),
+                trailing: ref.read(themeModeProvider) == mode
+                    ? Icon(Icons.check_rounded, color: sheet.ewuColors.accent)
+                    : null,
+                onTap: () {
+                  Navigator.pop(sheet);
+                  ref.read(themeModeProvider.notifier).set(mode);
+                },
+              ),
+            const SizedBox(height: EwuSpace.xs),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _editPassword() async {
@@ -205,11 +240,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           backgroundColor: AppColors.surfaceNavyBlue,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(20),
-            side: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
+            side: BorderSide(color: context.ewuColors.textPrimary.withValues(alpha: 0.1)),
           ),
           title: Text(
             'Change Password',
-            style: GoogleFonts.sora(color: Colors.white, fontWeight: FontWeight.bold),
+            style: GoogleFonts.sora(color: context.ewuColors.textPrimary, fontWeight: FontWeight.bold),
           ),
           content: SingleChildScrollView(
             child: Form(
@@ -228,19 +263,19 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                             TextFormField(
                               controller: currentController,
                               obscureText: obscureCurrent,
-                              style: GoogleFonts.sora(color: Colors.white, fontSize: 13),
+                              style: GoogleFonts.inter(color: context.ewuColors.textPrimary, fontSize: 13),
                               decoration: InputDecoration(
                                 labelText: 'Current Password',
-                                labelStyle: GoogleFonts.sora(color: AppColors.secondaryText, fontSize: 12),
+                                labelStyle: GoogleFonts.inter(color: AppColors.secondaryText, fontSize: 12),
                                 filled: true,
                                 fillColor: AppColors.primaryNavy.withValues(alpha: 0.5),
                                 enabledBorder: OutlineInputBorder(
                                   borderRadius: BorderRadius.circular(12),
-                                  borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
+                                  borderSide: BorderSide(color: context.ewuColors.textPrimary.withValues(alpha: 0.1)),
                                 ),
                                 focusedBorder: OutlineInputBorder(
                                   borderRadius: BorderRadius.circular(12),
-                                  borderSide: const BorderSide(color: AppColors.primaryCyan),
+                                  borderSide: BorderSide(color: AppColors.primaryCyan),
                                 ),
                                 suffixIcon: IconButton(
                                   icon: Icon(
@@ -260,19 +295,19 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                           TextFormField(
                             controller: newController,
                             obscureText: obscureNew,
-                            style: GoogleFonts.sora(color: Colors.white, fontSize: 13),
+                            style: GoogleFonts.inter(color: context.ewuColors.textPrimary, fontSize: 13),
                             decoration: InputDecoration(
                               labelText: hasPassword ? 'New Password' : 'Set Password',
-                              labelStyle: GoogleFonts.sora(color: AppColors.secondaryText, fontSize: 12),
+                              labelStyle: GoogleFonts.inter(color: AppColors.secondaryText, fontSize: 12),
                               filled: true,
                               fillColor: AppColors.primaryNavy.withValues(alpha: 0.5),
                               enabledBorder: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(12),
-                                borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
+                                borderSide: BorderSide(color: context.ewuColors.textPrimary.withValues(alpha: 0.1)),
                               ),
                               focusedBorder: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(12),
-                                borderSide: const BorderSide(color: AppColors.primaryCyan),
+                                borderSide: BorderSide(color: AppColors.primaryCyan),
                               ),
                               suffixIcon: IconButton(
                                 icon: Icon(
@@ -291,19 +326,19 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                           TextFormField(
                             controller: confirmController,
                             obscureText: obscureConfirm,
-                            style: GoogleFonts.sora(color: Colors.white, fontSize: 13),
+                            style: GoogleFonts.inter(color: context.ewuColors.textPrimary, fontSize: 13),
                             decoration: InputDecoration(
                               labelText: 'Confirm Password',
-                              labelStyle: GoogleFonts.sora(color: AppColors.secondaryText, fontSize: 12),
+                              labelStyle: GoogleFonts.inter(color: AppColors.secondaryText, fontSize: 12),
                               filled: true,
                               fillColor: AppColors.primaryNavy.withValues(alpha: 0.5),
                               enabledBorder: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(12),
-                                borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
+                                borderSide: BorderSide(color: context.ewuColors.textPrimary.withValues(alpha: 0.1)),
                               ),
                               focusedBorder: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(12),
-                                borderSide: const BorderSide(color: AppColors.primaryCyan),
+                                borderSide: BorderSide(color: AppColors.primaryCyan),
                               ),
                               suffixIcon: IconButton(
                                 icon: Icon(
@@ -355,12 +390,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       );
                     } catch (e) {
                       if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text('Current password incorrect.', style: GoogleFonts.sora()),
-                            backgroundColor: AppColors.error,
-                          ),
-                        );
+                        showAppSnackBar(context, 'Current password incorrect.', kind: AppSnackKind.error);
                       }
                       return;
                     }
@@ -372,21 +402,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     );
                     if (context.mounted) {
                       Navigator.of(context).pop();
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text('Password updated successfully!', style: GoogleFonts.sora()),
-                          backgroundColor: AppColors.success,
-                        ),
-                      );
+                      showAppSnackBar(context, 'Password updated successfully!', kind: AppSnackKind.success);
                     }
                   } catch (e) {
                     if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(AuthErrorUtils.getFriendlyMessage(e), style: GoogleFonts.sora()),
-                          backgroundColor: AppColors.error,
-                        ),
-                      );
+                      showAppSnackBar(context, AuthErrorUtils.getFriendlyMessage(e), kind: AppSnackKind.error);
                     }
                   }
                 }
@@ -419,44 +439,18 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       if (user == null) return;
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Updating profile picture...', style: GoogleFonts.sora()),
-            backgroundColor: AppColors.secondarySoftBlue,
-            duration: const Duration(seconds: 2),
-          ),
-        );
+        showAppSnackBar(context, 'Updating profile picture...', kind: AppSnackKind.info);
       }
 
-      final file = File(xFile.path);
-      final fileExt = xFile.path.split('.').last.toLowerCase();
-      final fileName = '${user.id}/avatar.$fileExt';
-
-      await Supabase.instance.client.storage
-          .from('profile_images')
-          .upload(
-            fileName,
-            file,
-            fileOptions: const FileOptions(cacheControl: '0', upsert: true),
-          );
-
-      final imageUrl = Supabase.instance.client.storage
-          .from('profile_images')
-          .getPublicUrl(fileName);
-
-      final timestampedUrl = '$imageUrl?t=${DateTime.now().millisecondsSinceEpoch}';
+      final photoRef = await StorageService().uploadProfileImage(xFile, user.id);
+      if (photoRef == null) throw Exception('Could not upload the picture');
 
       await ref
           .read(profileRepositoryProvider)
-          .updateProfile(profile.copyWith(photoUrl: timestampedUrl));
+          .updateProfile(profile.copyWith(photoUrl: photoRef));
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Profile picture updated!', style: GoogleFonts.sora()),
-            backgroundColor: AppColors.success,
-          ),
-        );
+        showAppSnackBar(context, 'Profile picture updated!', kind: AppSnackKind.success);
       }
     } catch (e) {
       if (kDebugMode) debugPrint('[ProfileImage] Upload Error: $e');
@@ -465,13 +459,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         if (errorMsg.contains('403') || errorMsg.contains('Permission denied')) {
           errorMsg = 'Permission denied. Please contact admin to check Storage RLS.';
         }
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(errorMsg, style: GoogleFonts.sora()),
-            backgroundColor: AppColors.error,
-            duration: const Duration(seconds: 4),
-          ),
-        );
+        showAppSnackBar(context, errorMsg, kind: AppSnackKind.error);
       }
     }
   }
@@ -484,7 +472,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     if (userId == null) {
       return FullGradientScaffold(
         body: Center(
-          child: Text('User not found.', style: GoogleFonts.sora(color: Colors.white)),
+          child: Text('User not found.', style: GoogleFonts.sora(color: context.ewuColors.textPrimary)),
         ),
       );
     }
@@ -502,36 +490,32 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     }
 
     return FullGradientScaffold(
+      appBar: const EWUmateAppBar(title: 'My Profile', showBack: true),
       body: SafeArea(
-        child: RefreshIndicator(
+        child: EwuRefresh(
           onRefresh: () async {
             RefreshUtils.refreshAcademicData(ref);
             await Future.delayed(const Duration(milliseconds: 500));
           },
-          color: AppColors.primaryCyan,
-          backgroundColor: AppColors.surfaceNavyBlue,
           child: StreamBuilder<Profile?>(
             stream: profileStream,
             builder: (context, snapshot) {
               if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
-                return const Center(
-                  child: CircularProgressIndicator(color: AppColors.primaryCyan),
-                );
+                return const ListViewSkeleton(itemCount: 6, itemHeight: 64);
               }
 
               final profile = snapshot.data;
               if (profile == null) {
-                return SingleChildScrollView(
+                return ListView(
                   physics: const AlwaysScrollableScrollPhysics(),
-                  child: SizedBox(
-                    height: 500,
-                    child: Center(
-                      child: Text(
-                        'Profile not found.',
-                        style: GoogleFonts.sora(color: Colors.white),
-                      ),
+                  children: const [
+                    SizedBox(height: 120),
+                    EwuEmptyState(
+                      icon: Icons.person_off_outlined,
+                      title: 'Profile not found',
+                      subtitle: 'Pull down to try again once you are online.',
                     ),
-                  ),
+                  ],
                 );
               }
 
@@ -541,109 +525,94 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // Top App Bar
-                    Row(
-                      children: [
-                        IconButton(
-                          icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
-                          onPressed: () => context.pop(),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          'My Profile',
-                          style: GoogleFonts.sora(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w800,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-
                     // Header Avatar & Identity
                     _buildHeader(profile, user?.email),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: EwuSpace.lg),
+                    ProfileStatsGrid(
+                      profile: profile,
+                      coursesDone: coursesDone,
+                      totals: ref.watch(academicTotalsProvider).value,
+                    ),
 
-                    // 4-Stats Grid
-                    _buildStatsGrid(profile, coursesDone),
-                    const SizedBox(height: 28),
+                    ProfileSection(title: 'Personal info', children: [
+                      ProfileInfoTile(
+                        label: 'Full name',
+                        value: profile.fullName ?? 'Not set',
+                        onTap: () => _editField(
+                          'Full Name',
+                          profile.fullName ?? '',
+                          (val) => ref.read(profileRepositoryProvider).updateProfile(profile.copyWith(fullName: val)),
+                        ),
+                      ),
+                      ProfileInfoTile(
+                        label: 'Nickname',
+                        value: profile.nickname ?? 'Not set',
+                        onTap: () => _editField(
+                          'Nickname',
+                          profile.nickname ?? '',
+                          (val) => ref.read(profileRepositoryProvider).updateProfile(profile.copyWith(nickname: val)),
+                        ),
+                      ),
+                      ProfileInfoTile(
+                        label: 'Student ID',
+                        value: profile.studentId ?? 'Not set',
+                        onTap: () => _editField(
+                          'Student ID',
+                          profile.studentId ?? '',
+                          (val) => ref.read(profileRepositoryProvider).updateProfile(profile.copyWith(studentId: val)),
+                          validator: studentIdError,
+                          formatter: StudentIdFormatter(),
+                          keyboardType: TextInputType.number,
+                        ),
+                      ),
+                      ProfileInfoTile(
+                        label: 'First semester',
+                        value: (profile.admittedSemester ?? '').isEmpty
+                            ? 'Not set'
+                            : semesterLabel(profile.admittedSemester),
+                      ),
+                    ]),
 
-                    // Section: Personal Info
-                    _buildSectionTitle('Personal Info'),
-                    const SizedBox(height: 12),
-                    _buildInfoCard(
-                      Icons.person_outline_rounded,
-                      'Full Name',
-                      profile.fullName ?? 'Not Set',
-                      onTap: () => _editField(
-                        'Full Name',
-                        profile.fullName ?? '',
-                        (val) => ref
-                            .read(profileRepositoryProvider)
-                            .updateProfile(profile.copyWith(fullName: val)),
+                    ProfileSection(title: 'Preferences', children: [
+                      ProfileActionTile(
+                        icon: Icons.notifications_active_outlined,
+                        title: 'Class reminders',
+                        onTap: () => context.push('/notifications/settings'),
                       ),
-                    ),
-                    const SizedBox(height: 10),
-                    _buildInfoCard(
-                      Icons.face_rounded,
-                      'Nickname',
-                      profile.nickname ?? 'Not Set',
-                      onTap: () => _editField(
-                        'Nickname',
-                        profile.nickname ?? '',
-                        (val) => ref
-                            .read(profileRepositoryProvider)
-                            .updateProfile(profile.copyWith(nickname: val)),
+                      ProfileActionTile(
+                        icon: Icons.dark_mode_outlined,
+                        title: 'Appearance',
+                        subtitle: ref.watch(themeModeProvider).label,
+                        onTap: _pickAppearance,
                       ),
-                    ),
-                    const SizedBox(height: 10),
-                    _buildInfoCard(
-                      Icons.badge_outlined,
-                      'Student ID',
-                      profile.studentId ?? 'Not Set',
-                      onTap: () => _editField(
-                        'Student ID',
-                        profile.studentId ?? '',
-                        (val) => ref
-                            .read(profileRepositoryProvider)
-                            .updateProfile(profile.copyWith(studentId: val)),
-                      ),
-                    ),
-                    const SizedBox(height: 28),
+                    ]),
 
-                    // Section: Preferences
-                    _buildSectionTitle('Preferences'),
-                    const SizedBox(height: 12),
-                    _buildSettingsCard(
-                      Icons.notifications_active_outlined,
-                      'Class Reminder Settings',
-                      trailing: const Icon(
-                        Icons.chevron_right_rounded,
-                        color: AppColors.secondaryText,
+                    ProfileSection(title: 'Help and feedback', children: [
+                      ProfileActionTile(
+                        icon: Icons.support_agent_rounded,
+                        title: 'Report an issue or idea',
+                        subtitle: 'Goes straight to the developer',
+                        onTap: () => showFeedbackSheet(context),
                       ),
-                      onTap: () => context.push('/notifications/settings'),
-                    ),
-                    const SizedBox(height: 28),
+                      ProfileActionTile(
+                        icon: Icons.forum_outlined,
+                        title: 'My feedback and replies',
+                        onTap: () => showFeedbackSheet(context, openHistory: true),
+                      ),
+                    ]),
 
-                    // Section: Security
-                    _buildSectionTitle('Security'),
-                    const SizedBox(height: 12),
-                    _buildSettingsCard(
-                      Icons.lock_outline_rounded,
-                      'Change Password',
-                      trailing: const Icon(
-                        Icons.chevron_right_rounded,
-                        color: AppColors.secondaryText,
+                    ProfileSection(title: 'Security', children: [
+                      ProfileActionTile(
+                        icon: Icons.lock_outline_rounded,
+                        title: 'Change password',
+                        onTap: _editPassword,
                       ),
-                      onTap: _editPassword,
-                    ),
-                    const SizedBox(height: 10),
-                    _buildSettingsCard(
-                      Icons.logout_rounded,
-                      'Sign Out',
-                      onTap: _logout,
-                      isDestructive: true,
+                    ]),
+                    EwuPillButton(
+                      label: 'Sign out',
+                      height: 52,
+                      variant: EwuButtonVariant.danger,
+                      onPressed: _logout,
                     ),
                     const SizedBox(height: 36),
                   ],
@@ -657,337 +626,53 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   }
 
   Widget _buildHeader(Profile profile, String? email) {
+    final c = context.ewuColors;
+    final program = profile.programName ?? '';
     return Column(
       children: [
-        Stack(
-          alignment: Alignment.bottomRight,
-          children: [
-            // Glowing Avatar Ring
-            Container(
-              width: 106,
-              height: 106,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: const LinearGradient(
-                  colors: [AppColors.primaryCyan, AppColors.secondarySoftBlue],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppColors.primaryCyan.withValues(alpha: 0.35),
-                    blurRadius: 24,
-                    spreadRadius: 2,
-                  ),
-                ],
-              ),
-              padding: const EdgeInsets.all(3),
-              child: Container(
-                decoration: const BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: AppColors.surfaceNavyBlue,
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: profile.photoUrl != null
-                    ? CachedNetworkImage(
-                        imageUrl: profile.photoUrl!,
-                        fit: BoxFit.cover,
-                        placeholder: (context, url) => const Center(
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: AppColors.primaryCyan,
-                          ),
-                        ),
-                        errorWidget: (context, url, error) => const Icon(
-                          Icons.person_rounded,
-                          size: 52,
-                          color: AppColors.secondaryText,
-                        ),
-                      )
-                    : const Icon(
-                        Icons.person_rounded,
-                        size: 52,
-                        color: AppColors.secondaryText,
-                      ),
-              ),
-            ),
-            // Camera Edit Button
-            GestureDetector(
-              onTap: () => _uploadProfileImage(profile),
-              child: Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  color: AppColors.primaryCyan,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: AppColors.primaryNavy, width: 2.5),
-                  boxShadow: [
-                    BoxShadow(
-                      color: AppColors.primaryCyan.withValues(alpha: 0.4),
-                      blurRadius: 8,
+        Semantics(
+          button: true,
+          label: 'Change your picture',
+          child: GestureDetector(
+            onTap: () => _uploadProfileImage(profile),
+            child: Stack(
+              alignment: Alignment.bottomRight,
+              children: [
+                ClipOval(
+                  child: Container(
+                    width: 96,
+                    height: 96,
+                    color: c.accentTint,
+                    child: StorageImage(
+                      profile.photoUrl,
+                      placeholder: const SizedBox.shrink(),
+                      fallback: Center(child: Text(_initials(profile.fullName), style: EwuText.title(c.accent))),
                     ),
-                  ],
-                ),
-                child: const Center(
-                  child: Icon(
-                    Icons.camera_alt_rounded,
-                    color: AppColors.primaryNavy,
-                    size: 16,
                   ),
                 ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        Text(
-          profile.fullName ?? 'Not set',
-          style: GoogleFonts.sora(
-            fontSize: 22,
-            fontWeight: FontWeight.w800,
-            color: Colors.white,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          email ?? 'No email',
-          style: GoogleFonts.sora(
-            fontSize: 13,
-            color: AppColors.secondaryText,
-          ),
-        ),
-        const SizedBox(height: 8),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-          decoration: BoxDecoration(
-            color: AppColors.primaryCyan.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(100),
-            border: Border.all(
-              color: AppColors.primaryCyan.withValues(alpha: 0.25),
-            ),
-          ),
-          child: Text(
-            'Started: ${_formatSemester(profile.admittedSemester)} • ${(profile.track ?? 'tri_semester').replaceAll('_', ' ').toUpperCase()}',
-            style: GoogleFonts.sora(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              color: AppColors.primaryCyan,
+                Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(color: c.accent, shape: BoxShape.circle),
+                  child: Icon(Icons.photo_camera_rounded, color: c.onAccent, size: 16),
+                ),
+              ],
             ),
           ),
         ),
+        const SizedBox(height: EwuSpace.sm),
+        Text(profile.fullName ?? 'Not set', textAlign: TextAlign.center, style: EwuText.title(c.textPrimary)),
+        const SizedBox(height: EwuSpace.xxs),
+        if (program.isNotEmpty)
+          Text(program, textAlign: TextAlign.center, style: EwuText.label(c.textSecondary, weight: FontWeight.w400)),
+        if (email != null) Text(email, style: EwuText.label(c.textMuted, weight: FontWeight.w400)),
       ],
     );
   }
 
-  Widget _buildStatsGrid(Profile profile, int coursesDone) {
-    return GridView(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 4,
-        crossAxisSpacing: 8,
-        mainAxisSpacing: 8,
-        mainAxisExtent: 96,
-      ),
-      children: [
-        _buildStatCard(
-          Icons.star_rounded,
-          profile.cgpa?.toStringAsFixed(2) ?? '0.00',
-          'CGPA',
-          color: AppColors.warning,
-        ),
-        _buildStatCard(
-          Icons.school_rounded,
-          profile.totalCreditsEarned?.toStringAsFixed(1) ?? '0.0',
-          'Credits',
-          color: AppColors.primaryCyan,
-        ),
-        _buildStatCard(
-          Icons.check_circle_rounded,
-          coursesDone.toString(),
-          'Completed',
-          color: AppColors.success,
-        ),
-        _buildStatCard(
-          Icons.menu_book_rounded,
-          profile.enrolledCredits.toStringAsFixed(1),
-          'Now',
-          color: AppColors.secondarySoftBlue,
-        ),
-      ],
-    );
-  }
-
-  Widget _buildStatCard(
-    IconData icon,
-    String value,
-    String label, {
-    Color color = AppColors.primaryCyan,
-  }) {
-    return Container(
-      decoration: BoxDecoration(
-        color: AppColors.surfaceNavyBlue.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-      ),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(icon, color: color, size: 20),
-          const SizedBox(height: 4),
-          Text(
-            value,
-            style: GoogleFonts.sora(
-              fontSize: 16,
-              fontWeight: FontWeight.w800,
-              color: Colors.white,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            label,
-            textAlign: TextAlign.center,
-            style: GoogleFonts.sora(
-              fontSize: 10,
-              color: AppColors.secondaryText,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSectionTitle(String title) {
-    return Text(
-      title.toUpperCase(),
-      style: GoogleFonts.sora(
-        fontSize: 11,
-        fontWeight: FontWeight.w700,
-        color: AppColors.primaryCyan,
-        letterSpacing: 1.2,
-      ),
-    );
-  }
-
-  Widget _buildInfoCard(
-    IconData icon,
-    String label,
-    String value, {
-    VoidCallback? onTap,
-  }) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-          decoration: BoxDecoration(
-            color: AppColors.surfaceNavyBlue.withValues(alpha: 0.45),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: AppColors.primaryCyan.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Center(
-                  child: Icon(icon, color: AppColors.primaryCyan, size: 19),
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      label,
-                      style: GoogleFonts.sora(
-                        fontSize: 11,
-                        color: AppColors.secondaryText,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      value,
-                      style: GoogleFonts.sora(
-                        fontSize: 14,
-                        color: Colors.white,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (onTap != null)
-                Icon(
-                  Icons.edit_rounded,
-                  color: AppColors.secondaryText.withValues(alpha: 0.6),
-                  size: 17,
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSettingsCard(
-    IconData icon,
-    String title, {
-    Widget? trailing,
-    VoidCallback? onTap,
-    bool isDestructive = false,
-  }) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-          decoration: BoxDecoration(
-            color: isDestructive
-                ? AppColors.error.withValues(alpha: 0.08)
-                : AppColors.surfaceNavyBlue.withValues(alpha: 0.45),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: isDestructive
-                  ? AppColors.error.withValues(alpha: 0.25)
-                  : Colors.white.withValues(alpha: 0.08),
-            ),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                icon,
-                color: isDestructive ? AppColors.error : AppColors.primaryCyan,
-                size: 20,
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Text(
-                  title,
-                  style: GoogleFonts.sora(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: isDestructive ? AppColors.error : Colors.white,
-                  ),
-                ),
-              ),
-              trailing ?? const SizedBox(),
-            ],
-          ),
-        ),
-      ),
-    );
+  static String _initials(String? name) {
+    final parts = (name ?? '').split(RegExp(r'\s+')).where((p) => p.isNotEmpty && !p.endsWith('.')).toList();
+    if (parts.isEmpty) return '?';
+    return (parts.length == 1 ? parts.first[0] : parts.first[0] + parts.last[0]).toUpperCase();
   }
 }
-

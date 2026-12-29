@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import '../../theme/ewu_theme_extension.dart';
+import '../../theme/ewu_tokens.dart';
 import 'ewu_pill_button.dart';
 
 /// A standardized, friendly student empty state component.
@@ -38,33 +38,12 @@ class EwuEmptyState extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Container(
-              width: 72,
-              height: 72,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: primaryAccent.withValues(alpha: colors.isDark ? 0.12 : 0.08),
-                border: Border.all(
-                  color: primaryAccent.withValues(alpha: colors.isDark ? 0.25 : 0.20),
-                  width: 1.2,
-                ),
-              ),
-              child: Icon(
-                icon,
-                size: 32,
-                color: primaryAccent,
-              ),
-            ),
+            Icon(icon, size: 52, color: primaryAccent),
             const SizedBox(height: 18),
             Text(
               title,
               textAlign: TextAlign.center,
-              style: GoogleFonts.sora(
-                fontSize: 17,
-                fontWeight: FontWeight.w700,
-                color: colors.primaryText,
-                letterSpacing: -0.2,
-              ),
+              style: EwuText.title(colors.textPrimary),
             ),
             if (subtitle != null && subtitle!.isNotEmpty) ...[
               const SizedBox(height: 8),
@@ -73,11 +52,7 @@ class EwuEmptyState extends StatelessWidget {
                 child: Text(
                   subtitle!,
                   textAlign: TextAlign.center,
-                  style: GoogleFonts.sora(
-                    fontSize: 13,
-                    color: colors.secondaryText,
-                    height: 1.45,
-                  ),
+                  style: EwuText.body(colors.textSecondary),
                 ),
               ),
             ],
@@ -86,9 +61,7 @@ class EwuEmptyState extends StatelessWidget {
               EwuPillButton(
                 label: actionLabel!,
                 onPressed: onAction,
-                variant: EwuButtonVariant.secondary,
-                height: 40,
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                
               ),
             ],
           ],

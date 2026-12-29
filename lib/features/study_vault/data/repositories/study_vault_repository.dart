@@ -1,26 +1,34 @@
-import 'dart:io';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../core/data/data_providers.dart';
-import '../../../../core/data/db/app_database.dart';
 import '../../../../core/data/repos/local_first.dart';
+import '../../../../core/repositories/academic_data_repository.dart';
 import '../../../../core/services/telemetry_service.dart';
-import '../models/study_material.dart';
 import '../material_kinds.dart';
+import '../models/study_material.dart';
 
 final studyVaultRepositoryProvider = Provider<StudyVaultRepository>((ref) {
-  return StudyVaultRepository(Supabase.instance.client, ref.watch(appDatabaseProvider));
+  return StudyVaultRepository(Supabase.instance.client, ref.watch(academicDataRepositoryProvider));
 });
 
 class StudyVaultRepository {
   final SupabaseClient _supabase;
-  final AppDatabase _db;
+  final AcademicDataRepository _data;
 
-  StudyVaultRepository(this._supabase, this._db);
+  StudyVaultRepository(this._supabase, this._data);
+
+  /// Semesters for the filters and the upload form, newest code first:
+  /// [{code, title}].
+  Future<List<Map<String, String>>> semesterOptions() async {
+    final rows = (await _data.semesters())..sort(rowOrder('code', ascending: false));
+    return [
+      for (final r in rows)
+        if (r['code'] != null) {'code': '${r['code']}', 'title': '${r['title'] ?? r['code']}'},
+    ];
+  }
 
   Future<List<StudyMaterial>> getMaterials({
     String? facultyInitial,
@@ -29,7 +37,9 @@ class StudyVaultRepository {
     String? fileType,
     String? searchQuery,
   }) async {
-    var query = _supabase.from('study_materials').select('*, profiles:uploader_id(full_name)');
+    var query = _supabase.from('study_materials').select(
+          'id, uploader_id, faculty_initial, course_code, semester, file_type, drive_file_id, file_name, file_size_bytes, created_at, updated_at, status, profiles:uploader_id(full_name)',
+        );
 
     // Only show approved materials publicly
     query = query.eq('status', 'approved');
@@ -49,7 +59,8 @@ class StudyVaultRepository {
       query = query.inFilter('file_type', materialKinds[fileType] ?? [fileType]);
     }
     if (searchQuery != null && searchQuery.trim().isNotEmpty) {
-      final q = searchQuery.trim();
+      // A comma or bracket is part of the filter's own grammar.
+      final q = searchQuery.trim().replaceAll(RegExp(r'[,()"\\%]'), ' ');
       query = query.or('file_name.ilike.%$q%,course_code.ilike.%$q%,faculty_initial.ilike.%$q%');
     }
 
@@ -58,20 +69,18 @@ class StudyVaultRepository {
   }
 
   Future<void> uploadMaterial({
-    File? file,
-    Uint8List? fileBytes,
+    required Uint8List fileBytes,
     required String fileName,
     required String? facultyInitial,
     required String? courseCode,
     required String? semester,
     required String? fileType,
   }) async {
-    final Uint8List bytes = fileBytes ?? (await file?.readAsBytes()) ?? Uint8List(0);
-    final fileSizeBytes = bytes.length;
+    final fileSizeBytes = fileBytes.length;
 
-    // 0. Compute SHA-256 hash locally
-    final fileHash = sha256.convert(bytes).toString();
-    final normalizedCourseCode = courseCode?.replaceAll(RegExp(r'[\s-]'), '').toUpperCase();
+    // 0. Compute SHA-256 hash locally on device
+    final fileHash = sha256.convert(fileBytes).toString();
+    final normalizedCourseCode = courseCode?.trim().replaceAll(RegExp(r'\s+'), '').toUpperCase();
     final normalizedFacultyInitial = facultyInitial?.replaceAll(RegExp(r'[\s\.]'), '').toUpperCase();
 
     // 1. Get Resumable Upload URL or Check Duplicate from Edge Function
@@ -104,7 +113,7 @@ class StudyVaultRepository {
           headers: {
             'Content-Length': fileSizeBytes.toString(),
           },
-          body: bytes,
+          body: fileBytes,
         );
 
         if (driveResponse.statusCode != 200 && driveResponse.statusCode != 201) {
@@ -171,15 +180,7 @@ class StudyVaultRepository {
     String? sameCourseCode;
     try {
       if (normalizedCourseCode != null) {
-        final courseRes = await LocalFirst(_db).row(
-          'course_metadata',
-          where: (r) => r['code'] == normalizedCourseCode,
-          server: () => _supabase
-              .from('course_metadata')
-              .select('equivalent_code, same_course')
-              .eq('code', normalizedCourseCode)
-              .maybeSingle(),
-        );
+        final courseRes = await _data.courseMeta(normalizedCourseCode);
         if (courseRes != null) {
           sameCourseCode = (courseRes['equivalent_code'] ?? courseRes['same_course']) as String?;
         }
@@ -209,15 +210,29 @@ class StudyVaultRepository {
     }
   }
 
+  /// How many files of this student others can see; [getMyMaterials] stops at 100.
+  Future<int> mySharedCount() async {
+    final user = _supabase.auth.currentUser;
+    if (user == null) return 0;
+    return _supabase
+        .from('study_materials')
+        .count(CountOption.exact)
+        .eq('uploader_id', user.id)
+        .eq('status', 'approved');
+  }
+
   Future<List<StudyMaterial>> getMyMaterials() async {
     final user = _supabase.auth.currentUser;
     if (user == null) throw Exception('User not logged in');
 
     final data = await _supabase
         .from('study_materials')
-        .select('*, profiles:uploader_id(full_name)')
+        .select(
+          'id, uploader_id, faculty_initial, course_code, semester, file_type, drive_file_id, file_name, file_size_bytes, created_at, updated_at, status, profiles:uploader_id(full_name)',
+        )
         .eq('uploader_id', user.id)
-        .order('created_at', ascending: false);
+        .order('created_at', ascending: false)
+        .limit(100);
 
     return data.map((e) => StudyMaterial.fromJson(e)).toList();
   }

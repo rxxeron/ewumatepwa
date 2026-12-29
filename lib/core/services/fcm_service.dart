@@ -1,21 +1,33 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../theme/ewu_theme_extension.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:hive_flutter/hive_flutter.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../data/db/app_database.dart';
+import '../data/sync/background_sync.dart';
+import '../data/sync/sync_signals.dart';
 import 'package:go_router/go_router.dart';
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:flutter/foundation.dart';
-import '../../firebase_options.dart';
 import '../router/app_router.dart';
 import '../widgets/glass_kit.dart';
 import '../repositories/notification_repository.dart';
 import '../models/notification.dart' as model;
-import '../data/sync/sync_signals.dart';
+import '../../firebase_options.dart';
+import '../../main.dart';
+import 'local_notification_scheduler.dart';
+import 'notification_plugin.dart';
+
+import 'package:permission_handler/permission_handler.dart';
+import '../theme/app_colors.dart';
+import '../widgets/ewu_campus.dart';
 
 class PendingNotificationAction {
   final String title;
@@ -31,18 +43,34 @@ class PendingNotificationAction {
   });
 }
 
-final fcmServiceProvider = Provider<FCMService>((ref) => FCMService(ref));
+final fcmServiceProvider = Provider<FCMService>((ref) {
+  final service = FCMService(ref);
+  ref.onDispose(() => service.dispose());
+  return service;
+});
 
 class FCMService {
   final Ref _ref;
-  FirebaseMessaging? _messagingInstance;
-  FirebaseMessaging get _messaging => _messagingInstance ??= FirebaseMessaging.instance;
-  SupabaseClient get _supabase => Supabase.instance.client;
-  final FlutterLocalNotificationsPlugin _localNotifications = FlutterLocalNotificationsPlugin();
+  FirebaseMessaging get _messaging => FirebaseMessaging.instance;
+  final SupabaseClient _supabase = Supabase.instance.client;
+  final FlutterLocalNotificationsPlugin _localNotifications = NotificationPlugin.instance;
+  
+  StreamSubscription<String>? _tokenRefreshSub;
+  StreamSubscription<RemoteMessage>? _onMessageSub;
+  StreamSubscription<RemoteMessage>? _onMessageOpenedAppSub;
+
+  void _showStatusChip(String message, {bool isError = false, bool isSuccess = false}) {
+    if (kDebugMode) {
+      debugPrint('[FCM Status] $message');
+    }
+  }
 
   bool isDashboardStable = false;
   PendingNotificationAction? _pendingAction;
   PendingNotificationAction? get pendingAction => _pendingAction;
+
+  bool _isInitialized = false;
+  final Completer<void> _initCompleter = Completer<void>();
 
   void clearPendingAction() {
     _pendingAction = null;
@@ -50,277 +78,312 @@ class FCMService {
 
   FCMService(this._ref);
 
-  Future<void> initialize() async {
+  void _onLocalNotificationTap(NotificationResponse response) {
+    final payload = response.payload;
+    if (payload == null || payload.isEmpty) return;
     try {
-      if (Firebase.apps.isEmpty) {
-        debugPrint('[FCM] Firebase not initialized. Skipping FCM setup.');
-        return;
+      final data = jsonDecode(payload);
+      final alertKey = data['alert_key'] as String?;
+      if (alertKey != null && alertKey.isNotEmpty) {
+        _ref.read(localNotificationSchedulerProvider).markAlertDelivered(alertKey);
       }
-    } catch (e) {
-      debugPrint('[FCM] Firebase check notice: $e');
+      // Slight delay to let any foreground screen state settle
+      Future.delayed(const Duration(milliseconds: 200), () {
+        _handleIncomingAction(data['title'], data['body'], data['url'], data['image']);
+      });
+    } catch (_) {}
+  }
+
+  Future<void> initialize() async {
+    if (_isInitialized) return _initCompleter.future;
+    _isInitialized = true;
+
+    if (Firebase.apps.isEmpty) {
+      _showStatusChip("FCM Init Bypassed: Firebase crashed. Error: ${globalFirebaseInitError ?? 'Unknown'}", isError: true);
+      _initCompleter.complete();
       return;
     }
-    // 0. On Web, check URL parameters from firebase-messaging-sw.js click
     if (kIsWeb) {
-      try {
-        final uri = Uri.base;
-        final notifTitle = uri.queryParameters['notif_title'];
-        if (notifTitle != null && notifTitle.isNotEmpty) {
-          final notifBody = uri.queryParameters['notif_body'];
-          final notifUrl = uri.queryParameters['notif_url'];
-          final notifImage = uri.queryParameters['notif_image'];
-          Future.delayed(const Duration(milliseconds: 2000), () {
-            _handleIncomingAction(notifTitle, notifBody, notifUrl, notifImage);
-          });
-        }
-      } catch (_) {}
+      _initBrowser();
+      _initCompleter.complete();
+      await syncToken();
+      return;
     }
-
-    // 1. Setup Local Notifications (mobile only)
-    if (!kIsWeb) {
-      const AndroidInitializationSettings initializationSettingsAndroid = AndroidInitializationSettings('@mipmap/ic_launcher');
-      const DarwinInitializationSettings initializationSettingsDarwin = DarwinInitializationSettings(
-        requestAlertPermission: true,
-        requestBadgePermission: true,
-        requestSoundPermission: true,
-      );
-      const InitializationSettings initializationSettings = InitializationSettings(
-        android: initializationSettingsAndroid,
-        iOS: initializationSettingsDarwin,
-      );
-
-      await _localNotifications.initialize(
-        settings: initializationSettings,
-        onDidReceiveNotificationResponse: (NotificationResponse response) async {
-          final payload = response.payload;
-          if (payload != null && payload.isNotEmpty) {
-            try {
-              final data = jsonDecode(payload);
-              Future.delayed(const Duration(milliseconds: 200), () {
-                _handleIncomingAction(data['title'], data['body'], data['url'], data['image']);
-              });
-            } catch (_) {}
-          }
-        },
-      );
-
-      const AndroidNotificationChannel channelV2 = AndroidNotificationChannel(
-        'ewumate_high_priority_reminders_v2', 
-        'High Priority Reminders',
-        description: 'Notifications for class, task timing and announcements',
-        importance: Importance.max,
-        playSound: true,
-        enableVibration: true,
-      );
-
-      const AndroidNotificationChannel channelV1 = AndroidNotificationChannel(
-        'ewumate_high_priority_reminders_v1', 
-        'Task Reminders',
-        description: 'Notifications for class and task timing',
-        importance: Importance.max,
-        playSound: true,
-        enableVibration: true,
-      );
-
-      final androidImplementation = _localNotifications.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
-      await androidImplementation?.createNotificationChannel(channelV2);
-      await androidImplementation?.createNotificationChannel(channelV1);
-      try {
-        await androidImplementation?.requestNotificationsPermission();
-      } catch (_) {}
-    }
-
-    // Terminated state message tap
+    
     try {
+      // (Background handler is registered in main(), before runApp, as FlutterFire requires.)
+
+      // Handle terminated-state notification tap (app was fully closed)
       final initialMessage = await FirebaseMessaging.instance.getInitialMessage();
       if (initialMessage != null) {
+        // Add a 2.5 second delay to let the initial GoRouter splash/auth redirects fully settle
         Future.delayed(const Duration(milliseconds: 2500), () {
           final img = initialMessage.notification?.android?.imageUrl ?? 
                       initialMessage.notification?.apple?.imageUrl ?? 
                       (initialMessage.data['image'] as String?) ??
-                      (initialMessage.data['image_url'] as String?) ??
-                      (initialMessage.data['imageUrl'] as String?);
-          final url = (initialMessage.data['url'] as String?) ?? (initialMessage.data['link'] as String?);
+                      (initialMessage.data['image_url'] as String?);
           _handleIncomingAction(
-            initialMessage.notification?.title ?? initialMessage.data['title'],
-            initialMessage.notification?.body ?? initialMessage.data['body'],
-            url,
+            initialMessage.notification?.title,
+            initialMessage.notification?.body,
+            initialMessage.data['url'] as String?,
             img,
           );
         });
       }
-    } catch (_) {}
 
-    if (!kIsWeb) {
+      // 1. Local notifications: ONE shared init (NotificationPlugin) for this
+      //    service and the reminder scheduler; each registers its tap listener.
+      NotificationPlugin.addTapListener(_onLocalNotificationTap);
+      await NotificationPlugin.ensureInitialized();
       await _messaging.setForegroundNotificationPresentationOptions(
         alert: true,
         badge: true,
         sound: true,
       );
-    }
 
-    // Request permission (silently / provisionally if on web, or normal prompt)
-    try {
-      await _messaging.requestPermission(
-        alert: true,
-        badge: true,
-        sound: true,
-        provisional: true,
-      );
-    } catch (_) {}
+      final settings = await _messaging.getNotificationSettings();
 
-    // Foreground listener
-    FirebaseMessaging.onMessage.listen((RemoteMessage message) {
-      // Any push (silent sync notice or a visible notification) means server data changed: pull it.
-      SyncSignals.instance.request(reason: 'fcm');
-      if (message.data['type'] == 'sync' && message.notification == null) return;
-      final notifTitle = message.notification?.title ?? 
-                         (message.data['title'] as String?) ?? 
-                         'New Notification';
-      final notifBody = message.notification?.body ?? 
-                        (message.data['body'] as String?) ?? 
-                        '';
-      final routingUrl = (message.data['url'] as String?) ?? 
-                         (message.data['link'] as String?);
-      final notifImage = message.notification?.android?.imageUrl ?? 
-                         message.notification?.apple?.imageUrl ?? 
-                         (message.data['image'] as String?) ??
-                         (message.data['image_url'] as String?) ??
-                         (message.data['imageUrl'] as String?);
-
-      // Save locally
-      try {
-        final userId = _supabase.auth.currentUser?.id;
-        if (userId != null) {
-          final newNotif = model.Notification(
-            id: message.messageId ?? DateTime.now().millisecondsSinceEpoch.toString(),
-            userId: userId,
-            title: notifTitle,
-            body: notifBody,
-            type: (message.data['type'] as String?) ?? 'system',
-            isRead: false,
-            createdAt: message.sentTime ?? DateTime.now(),
-            payload: {
-              ...message.data,
-              if (routingUrl != null) 'url': routingUrl,
-              if (notifImage != null) 'image': notifImage,
-            },
-          );
-          _ref.read(notificationRepositoryProvider).saveLocalNotification(newNotif);
+      if (settings.authorizationStatus == AuthorizationStatus.authorized) {
+        // ignore: deprecated_member_use
+        // ignore: deprecated_member_use
+      // ignore: deprecated_member_use
+      final token = await _messaging.getToken();
+        if (token != null) {
+          await _saveTokenToDatabase(token);
         }
-      } catch (_) {}
-
-      // On Web: show in-app popup dialog directly
-      if (kIsWeb) {
-        showNotificationPopup(notifTitle, notifBody, routingUrl, notifImage);
-      } else {
-        // On Mobile: show heads-up local notification
-        final int notifId = (message.messageId?.hashCode ?? DateTime.now().millisecondsSinceEpoch).remainder(100000).abs();
-        _localNotifications.show(
-          id: notifId,
-          title: notifTitle,
-          body: notifBody,
-          notificationDetails: NotificationDetails(
-            android: const AndroidNotificationDetails(
-              'ewumate_high_priority_reminders_v2',
-              'High Priority Reminders',
-              channelDescription: 'Notifications for class, task timing and announcements',
-              icon: '@mipmap/ic_launcher',
-              importance: Importance.max,
-              priority: Priority.high,
-            ),
-            iOS: const DarwinNotificationDetails(presentAlert: true, presentSound: true),
-          ),
-          payload: jsonEncode({
-            'title': notifTitle, 
-            'body': notifBody, 
-            'url': routingUrl, 
-            'image': notifImage
-          }),
-        );
       }
-    });
+      
+      // ignore: deprecated_member_use
+      // ignore: deprecated_member_use
+      _tokenRefreshSub = _messaging.onTokenRefresh.listen((t) => _saveTokenToDatabase(t));
 
-    FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
-      Future.delayed(const Duration(milliseconds: 800), () {
-        final img = message.notification?.android?.imageUrl ?? 
-                    message.notification?.apple?.imageUrl ?? 
-                    (message.data['image'] as String?) ??
-                    (message.data['image_url'] as String?) ??
-                    (message.data['imageUrl'] as String?);
-        final url = (message.data['url'] as String?) ?? (message.data['link'] as String?);
-        _handleIncomingAction(
-          message.notification?.title ?? message.data['title'], 
-          message.notification?.body ?? message.data['body'], 
-          url,
-          img,
+      _onMessageSub = FirebaseMessaging.onMessage.listen((RemoteMessage message) {
+        // Silent "data changed" message from sync-notify: pull, never show anything.
+        if (message.data['type'] == 'sync' && message.notification == null) {
+          SyncSignals.instance.request(reason: 'fcm ${message.data['scopes'] ?? ''}');
+          return;
+        }
+        RemoteNotification? notification = message.notification;
+        // A visible server notification usually means new rows in notifications: refresh them.
+        if (notification != null) SyncSignals.instance.request(reason: 'fcm notification');
+        if (notification != null) {
+          final routingUrl = message.data['url'] as String?;
+          final notifImage = message.notification?.android?.imageUrl ?? 
+                             message.notification?.apple?.imageUrl ?? 
+                             (message.data['image'] as String?) ??
+                             (message.data['image_url'] as String?);
+          final alertKey = (message.data['alert_key'] ?? '').toString();
+
+          // Anti-Duplication: If this exact alert was handled locally, suppress duplicate push!
+          if (alertKey.isNotEmpty) {
+            final scheduler = _ref.read(localNotificationSchedulerProvider);
+            if (scheduler.isRecentlyScheduledOrDelivered(alertKey)) {
+              if (kDebugMode) {
+                debugPrint('[FCM] Suppressed duplicate push alert: $alertKey (local alarm active/handled)');
+              }
+              return;
+            }
+          }
+          
+          // Save locally
+          try {
+            final userId = _supabase.auth.currentUser?.id;
+            if (userId != null) {
+              final newNotif = model.Notification(
+                id: message.messageId ?? DateTime.now().millisecondsSinceEpoch.toString(),
+                userId: userId,
+                title: notification.title ?? 'No Title',
+                body: notification.body ?? 'No Message',
+                type: message.data['type'] ?? 'system',
+                isRead: false,
+                createdAt: message.sentTime ?? DateTime.now(),
+                payload: message.data.isNotEmpty ? message.data : null,
+              );
+              _ref.read(notificationRepositoryProvider).saveLocalNotification(newNotif);
+            }
+          } catch (_) {}
+
+          final scheduler = _ref.read(localNotificationSchedulerProvider);
+          final notifId = alertKey.isNotEmpty ? scheduler.getNotificationId(alertKey) : notification.hashCode;
+
+          // Notification is delivered via FCM to the device, mark it delivered locally and in telemetry
+          if (alertKey.isNotEmpty) {
+            scheduler.markAlertDelivered(alertKey);
+          }
+
+          _localNotifications.show(
+            id: notifId,
+            title: notification.title,
+            body: notification.body,
+            notificationDetails: NotificationDetails(
+              android: AndroidNotificationDetails(
+                'ewumate_high_priority_reminders_v2',
+                'Task Reminders (V2)',
+                channelDescription: 'Notifications for class and task timing',
+                icon: '@drawable/ic_notification',
+                importance: Importance.max,
+                priority: Priority.high,
+                tag: alertKey.isNotEmpty ? alertKey : null,
+              ),
+              iOS: const DarwinNotificationDetails(presentAlert: true, presentSound: true),
+            ),
+            payload: jsonEncode({'title': notification.title, 'body': notification.body, 'url': routingUrl, 'image': notifImage, 'alert_key': alertKey}),
+          );
+        }
+      });
+
+      _onMessageOpenedAppSub = FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
+        // Add 800ms delay to let the app resume and route state settle perfectly
+        Future.delayed(const Duration(milliseconds: 800), () {
+          final img = message.notification?.android?.imageUrl ?? 
+                      message.notification?.apple?.imageUrl ?? 
+                      (message.data['image'] as String?) ??
+                      (message.data['image_url'] as String?);
+          _handleIncomingAction(
+            message.notification?.title, 
+            message.notification?.body, 
+            message.data['url'] as String?,
+            img,
+          );
+        });
+      });
+    } catch (e) {
+      _showStatusChip("FCM Initialization Failed: $e", isError: true);
+      debugPrint('[FCM] Initialization Error: $e');
+    } finally {
+      if (!_initCompleter.isCompleted) {
+        _initCompleter.complete();
+      }
+    }
+  }
+
+  static const _vapidKey = 'BO0Po4qenG7jOO_N-TIl1Ers3m46ehFoPthGQJ__Wxz9hjfuNtLNu6lqDsM_Cndjw6AADbo_x-E4K3Nu9mr_dI8';
+
+  // ignore: deprecated_member_use
+  Future<String?> _token() => _messaging.getToken(vapidKey: kIsWeb ? _vapidKey : null);
+
+  /// Allowed already? Never asks.
+  Future<bool> isPermissionGranted() async {
+    if (Firebase.apps.isEmpty) return false;
+    try {
+      final status = (await _messaging.getNotificationSettings()).authorizationStatus;
+      return status == AuthorizationStatus.authorized || status == AuthorizationStatus.provisional;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// The website: a tapped notification reopens it with the message in the
+  /// address (firebase-messaging-sw.js); one that arrives while it is open is
+  /// shown as a popup.
+  void _initBrowser() {
+    final q = Uri.base.queryParameters;
+    final title = q['notif_title'];
+    if (title != null && title.isNotEmpty) {
+      Future.delayed(const Duration(seconds: 2), () => _handleIncomingAction(title, q['notif_body'], q['notif_url'], q['notif_image']));
+    }
+    try {
+      // ignore: deprecated_member_use
+      _tokenRefreshSub = _messaging.onTokenRefresh.listen(_saveTokenToDatabase);
+      _onMessageSub = FirebaseMessaging.onMessage.listen((message) {
+        SyncSignals.instance.request(reason: 'fcm');
+        final data = message.data;
+        final title = message.notification?.title ?? data['title'] as String?;
+        if (title == null) return; // A silent "data changed" message.
+        showNotificationPopup(
+          title,
+          message.notification?.body ?? data['body'] as String? ?? '',
+          (data['url'] ?? data['link']) as String?,
+          (data['image'] ?? data['image_url'] ?? data['imageUrl']) as String?,
         );
       });
-    });
-
-    // Listen to token refresh
-    // ignore: deprecated_member_use
-    _messaging.onTokenRefresh.listen((token) {
-      _saveTokenToDatabase(token);
-    });
-
-    // Sync token on startup
-    await syncToken();
-  }
-
-  /// Explicitly retrieve the device token and register it with the current user in Supabase
-  Future<void> syncToken([int retryCount = 0]) async {
-    try {
-      if (Firebase.apps.isEmpty) return;
-      final vapidKey = kIsWeb ? 'BO0Po4qenG7jOO_N-TIl1Ers3m46ehFoPthGQJ__Wxz9hjfuNtLNu6lqDsM_Cndjw6AADbo_x-E4K3Nu9mr_dI8' : null;
-      // ignore: deprecated_member_use
-      final token = await _messaging.getToken(vapidKey: vapidKey);
-      if (token != null) {
-        final saved = await _saveTokenToDatabase(token);
-        if (!saved && retryCount < 3) {
-          Future.delayed(Duration(seconds: (retryCount + 1) * 2), () {
-            syncToken(retryCount + 1);
-          });
-        }
-      }
     } catch (e) {
-      debugPrint("[FCM] syncToken error: $e");
+      if (kDebugMode) debugPrint('[FCM] This browser has no push: $e');
     }
   }
 
-  Future<bool> _saveTokenToDatabase(String token) async {
-    try {
-      final user = _supabase.auth.currentUser;
-      if (user != null) {
-        final platform = kIsWeb ? 'web' : 'mobile';
-        try {
-          await _supabase.rpc('register_fcm_token', params: {
-            'p_token': token,
-            'p_platform': platform,
-          });
-        } catch (_) {
-          await _supabase.from('fcm_tokens').upsert({
-            'user_id': user.id,
-            'token': token,
-            'platform': platform,
-            'updated_at': DateTime.now().toIso8601String(),
-          }, onConflict: 'token');
-        }
-        debugPrint("[FCM] Token saved successfully for user ${user.id}");
-        return true;
-      } else {
-        debugPrint("[FCM] No current user signed in. Token will sync upon session restoration.");
-      }
-    } catch (e) {
-      debugPrint("[FCM] Token Registration Failed: $e");
-    }
-    return false;
+  static const _savedTokenKey = 'fcm_saved_token';
+  Future<void>? _saveInFlight;
+
+  /// Saves the token at most once per (user, token): previously it was written
+  /// ~6 times per launch from different call sites.
+  Future<void> _saveTokenToDatabase(String token) {
+    return _saveInFlight ??= _doSaveToken(token).whenComplete(() => _saveInFlight = null);
   }
 
-  /// Call this from a user gesture (button tap) to request notification permission.
-  /// Required on iOS Safari PWAs where auto-prompting is blocked.
-  Future<bool> requestPermissionAndRegister() async {
+  Future<void> _doSaveToken(String token) async {
+    final user = _supabase.auth.currentUser;
+    if (user == null) return;
     try {
+      final prefs = await SharedPreferences.getInstance();
+      final prefix = '${user.id}|$token|';
+      final saved = prefs.getString(_savedTokenKey) ?? '';
+      if (saved.startsWith(prefix)) {
+        final ts = int.tryParse(saved.substring(prefix.length)) ?? 0;
+        if (DateTime.now().millisecondsSinceEpoch - ts < const Duration(hours: 24).inMilliseconds) {
+          return;
+        }
+      }
+      final platform = kIsWeb ? 'web' : (Platform.isAndroid ? 'android' : (Platform.isIOS ? 'ios' : 'unknown'));
+      try {
+        await _supabase.rpc('register_fcm_token', params: {
+          'p_token': token,
+          'p_platform': platform,
+        });
+      } catch (_) {
+        await _supabase.from('fcm_tokens').upsert({
+          'user_id': user.id,
+          'token': token,
+          'platform': platform,
+          'updated_at': DateTime.now().toIso8601String(),
+        }, onConflict: 'token');
+      }
+      await prefs.setString(_savedTokenKey, '$prefix${DateTime.now().millisecondsSinceEpoch}');
+      if (kDebugMode) debugPrint("[FCM] Token saved for platform $platform");
+    } catch (e) {
+      if (kDebugMode) debugPrint("[FCM] Token Registration Failed: $e");
+    }
+  }
+
+  /// Make sure the current token is registered (no-op when it already is).
+  Future<void> syncToken() async {
+    if (Firebase.apps.isEmpty) return;
+    // Asking a browser for a token would show its permission question.
+    if (kIsWeb && !await isPermissionGranted()) return;
+    try {
+      await _initCompleter.future;
+      final token = await _token();
+      if (token != null) await _saveTokenToDatabase(token);
+    } catch (e) {
+      if (kDebugMode) debugPrint("[FCM] syncToken error: $e");
+    }
+  }
+
+  /// Sign-out: stop server pushes for this device's token, so the next account
+  /// signed in on this phone does not receive the previous one's notifications.
+  Future<void> deleteTokenOnSignOut() async {
+    if (Firebase.apps.isEmpty) return;
+    if (kIsWeb && !await isPermissionGranted()) return;
+    try {
+      final token = await _token();
+      if (token != null) await _supabase.from('fcm_tokens').delete().eq('token', token);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_savedTokenKey);
+    } catch (e) {
+      if (kDebugMode) debugPrint("[FCM] token delete on sign-out failed: $e");
+    }
+  }
+
+  Future<bool> promptNotificationPermission({
+    BuildContext? context,
+    bool showSettingsDialog = true,
+  }) async {
+    if (Firebase.apps.isEmpty) {
+      _showStatusChip("Cannot prompt: Firebase not active. Error: ${globalFirebaseInitError ?? 'Unknown'}", isError: true);
+      return false;
+    }
+    try {
+      _showStatusChip("Requesting notification permission...");
       NotificationSettings settings = await _messaging.requestPermission(
         alert: true,
         badge: true,
@@ -328,25 +391,22 @@ class FCMService {
       );
       if (settings.authorizationStatus == AuthorizationStatus.authorized ||
           settings.authorizationStatus == AuthorizationStatus.provisional) {
+        _showStatusChip("Permission granted! Syncing...", isSuccess: true);
         await syncToken();
         return true;
+      } else if (showSettingsDialog && !kIsWeb) {
+        _showStatusChip("Permission denied. Redirecting to settings...", isError: true);
+        await openAppSettings();
+        // Since we don't know immediately if they granted it in settings, 
+        // we leave syncToken to the AppLifecycleState or they can click banner again.
+      } else {
+        _showStatusChip("Permission denied by user.", isError: true);
       }
-      return false;
     } catch (e) {
-      debugPrint("[FCM] requestPermissionAndRegister error: $e");
-      return false;
+      _showStatusChip("Permission Request Error: $e", isError: true);
+      if (kDebugMode) debugPrint("[FCM] promptNotificationPermission error: $e");
     }
-  }
-
-  /// Check if notification permission is already granted.
-  Future<bool> isPermissionGranted() async {
-    try {
-      final settings = await _messaging.getNotificationSettings();
-      return settings.authorizationStatus == AuthorizationStatus.authorized ||
-             settings.authorizationStatus == AuthorizationStatus.provisional;
-    } catch (_) {
-      return false;
-    }
+    return false;
   }
 
   void _handleIncomingAction(String? title, String? body, String? url, [String? imageUrl]) {
@@ -405,22 +465,22 @@ class FCMService {
                           height: 160,
                           placeholder: (context, url) => Container(
                             height: 160,
-                            color: Colors.white.withValues(alpha: 0.05),
-                            child: const Center(child: CircularProgressIndicator(color: Colors.cyanAccent, strokeWidth: 2)),
+                            color: context.ewuColors.textPrimary.withValues(alpha: 0.05),
+                            child: const EwuLoading(),
                           ),
                           errorWidget: (context, url, error) => const SizedBox.shrink(),
                         ),
                       ),
                       const SizedBox(height: 16),
                     ] else ...[
-                      const Icon(Icons.notifications_active, color: Colors.cyanAccent, size: 48),
+                      Icon(Icons.notifications_active, color: context.ewuColors.accent, size: 48),
                       const SizedBox(height: 16),
                     ],
                     Text(
                       title,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: Colors.white,
+                      style: TextStyle(
+                        color: context.ewuColors.textPrimary,
                         fontSize: 20,
                         fontWeight: FontWeight.bold,
                         decoration: TextDecoration.none,
@@ -430,8 +490,8 @@ class FCMService {
                     Text(
                       body,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: Colors.white70,
+                      style: TextStyle(
+                        color: context.ewuColors.textSecondary,
                         fontSize: 15,
                         decoration: TextDecoration.none,
                       ),
@@ -442,7 +502,7 @@ class FCMService {
                         Expanded(
                           child: TextButton(
                             onPressed: () => Navigator.pop(context),
-                            child: const Text('Dismiss', style: TextStyle(color: Colors.white54)),
+                            child: Text('Dismiss', style: TextStyle(color: context.ewuColors.textMuted)),
                           ),
                         ),
                         if (url != null && url.isNotEmpty)
@@ -452,8 +512,8 @@ class FCMService {
                                 Navigator.pop(context);
                                 _navigateToUrl(url);
                               },
-                              style: FilledButton.styleFrom(backgroundColor: Colors.cyanAccent),
-                              child: const Text('View Action', style: TextStyle(color: Colors.black)),
+                              style: FilledButton.styleFrom(backgroundColor: context.ewuColors.accent),
+                              child: Text('View Action', style: TextStyle(color: AppColors.onAccent)),
                             ),
                           ),
                       ],
@@ -467,51 +527,40 @@ class FCMService {
       ),
     );
   }
+
+  void dispose() {
+    _tokenRefreshSub?.cancel();
+    _onMessageSub?.cancel();
+    _onMessageOpenedAppSub?.cancel();
+  }
 }
 
+/// Runs in a separate isolate when a message arrives while the app is in the
+/// background or closed. Uses only the isolate-safe local database (Hive must
+/// not be opened from two isolates).
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   try {
-    if (!kIsWeb) {
-      await Firebase.initializeApp(
-        options: DefaultFirebaseOptions.currentPlatform,
-      );
+    if (Firebase.apps.isEmpty) {
+      await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
     }
-    await Hive.initFlutter();
-    if (!Hive.isBoxOpen('notifications_box')) {
-      await Hive.openBox('notifications_box');
-    }
-
     final data = message.data;
-    final userId = data['user_id'];
 
-    if (userId != null) {
-      final newNotif = {
-        'id': message.messageId ?? DateTime.now().millisecondsSinceEpoch.toString(),
-        'user_id': userId,
-        'title': message.notification?.title ?? data['title'] ?? 'No Title',
-        'body': message.notification?.body ?? data['body'] ?? 'No Message',
-        'type': data['type'] ?? 'system',
-        'is_read': false,
-        'created_at': (message.sentTime ?? DateTime.now()).toIso8601String(),
-        'payload': data.isNotEmpty ? data : null,
-      };
-
-      final box = Hive.box('notifications_box');
-      final key = 'notifs_$userId';
-      final existingData = box.get(key) as String?;
-      List<dynamic> list = [];
-      if (existingData != null) {
-        try {
-          list = jsonDecode(existingData);
-        } catch (_) {}
-      }
-      
-      if (!list.any((n) => n['id'] == newNotif['id'])) {
-        list.insert(0, newNotif);
-        if (list.length > 100) list = list.sublist(0, 100);
-        await box.put(key, jsonEncode(list));
+    final alertKey = (data['alert_key'] ?? '').toString();
+    if (alertKey.isNotEmpty) {
+      // Lets the reminder scheduler suppress its own duplicate of this alert.
+      final db = AppDatabase();
+      try {
+        final raw = await db.getValue('delivered_alert_keys');
+        final delivered = raw == null ? <String, dynamic>{} : Map<String, dynamic>.from(jsonDecode(raw) as Map);
+        delivered[alertKey] = DateTime.now().toIso8601String();
+        await db.setValue('delivered_alert_keys', jsonEncode(delivered));
+      } finally {
+        await db.close();
       }
     }
+
+    // Silent change notice, or a visible notification (= new notification row): pull now.
+    await runBackgroundSync();
   } catch (_) {}
 }

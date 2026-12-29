@@ -1,98 +1,95 @@
-﻿import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
-import 'package:ewumate/core/theme/app_colors.dart';
-import 'package:ewumate/core/theme/ewu_theme_extension.dart';
-import 'package:ewumate/core/utils/error_utils.dart';
+import 'package:flutter/material.dart';
+
+import '../../../../core/models/models/scholarship_rule_model.dart';
+import '../../../../core/theme/ewu_theme_extension.dart';
+import '../../../../core/theme/ewu_tokens.dart';
+import '../../../../core/utils/marks_needed.dart';
+import '../../../../core/widgets/primitives/ewu_group.dart';
+import '../../../../core/widgets/primitives/ewu_stats.dart';
+import '../../../../core/widgets/primitives/ewu_surface_card.dart';
 import '../../semester_summary_providers.dart';
+import 'cgpa_hero_dial_card.dart' show scholarshipTiers;
 
+/// The scholarship a student has earned, and how far the others are.
 class AwardsStatusCard extends StatelessWidget {
-  final AsyncValue<List<ScholarshipAward>> awardsAsync;
-
-  const AwardsStatusCard({
-    super.key,
-    required this.awardsAsync,
-  });
+  final List<ScholarshipAward> awards;
+  final ScholarshipRule? policy;
+  final double cgpa;
+  const AwardsStatusCard({super.key, required this.awards, required this.policy, required this.cgpa});
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.ewuColors;
-
-    return awardsAsync.when(
-      loading: () => Center(child: CircularProgressIndicator(color: colors.primaryCyan)),
-      error: (e, _) => Text(AuthErrorUtils.getFriendlyMessage(e), style: GoogleFonts.sora(color: AppColors.error)),
-      data: (awards) {
-        if (awards.isEmpty) {
-          return Container(
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(
-              color: colors.surfaceNavyBlue,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: colors.isDark ? Colors.white.withValues(alpha: 0.08) : colors.borderSubtle),
-            ),
-            child: Column(
-              children: [
-                Icon(Icons.workspace_premium_outlined, color: colors.secondaryText, size: 40),
-                const SizedBox(height: 12),
-                Text(
-                  'No Active Scholarship Awards',
-                  style: GoogleFonts.sora(color: colors.textPrimary, fontWeight: FontWeight.w700, fontSize: 14),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Maintain your CGPA at or above the eligibility threshold to qualify for tuition waivers.',
-                  textAlign: TextAlign.center,
-                  style: GoogleFonts.sora(color: colors.secondaryText, fontSize: 11),
-                ),
-              ],
-            ),
-          );
-        }
-
-        return Column(
-          children: awards.map((award) {
-            return Container(
-              margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(
-                color: colors.surfaceNavyBlue,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: colors.primaryCyan.withValues(alpha: 0.35)),
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: colors.primaryCyan.withValues(alpha: 0.15),
+    final c = context.ewuColors;
+    final latest = awards.lastOrNull;
+    final credits = MarksNeeded.number(policy?.annualCreditsRequired ?? 30);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(latest == null ? 'No scholarship yet' : 'You qualify for ${MarksNeeded.number(latest.waiver)}% off',
+            style: EwuText.display(c.textPrimary)),
+        const SizedBox(height: EwuSpace.xs),
+        Text(
+          latest == null
+              ? 'Finish $credits credits in a year with one of these CGPAs. The university makes the final decision.'
+              : 'For year ${latest.forYear}. The university makes the final decision.',
+          style: EwuText.body(c.textSecondary),
+        ),
+        const SizedBox(height: EwuSpace.md),
+        for (final t in scholarshipTiers(policy).reversed)
+          EwuSurfaceCard(
+            margin: const EdgeInsets.only(bottom: EwuSpace.sm),
+            padding: EdgeInsets.zero,
+            child: () {
+              final short = double.parse((t.min - cgpa).toStringAsFixed(2));
+              final status = Text(short <= 0 ? 'CGPA reached' : '${short.toStringAsFixed(2)} to go',
+                  style: EwuText.label(short <= 0 ? c.success : c.warning, weight: FontWeight.w500));
+              // With large text the status goes under the row, not beside it.
+              final large = MediaQuery.textScalerOf(context).scale(14) > 16;
+              return Material(
+                type: MaterialType.transparency,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    EwuRow(
+                      icon: Icons.workspace_premium_outlined,
+                      iconColor: short <= 0 ? c.success : c.warning,
+                      title: t.name.replaceFirst(' 100%', ''),
+                      subtitle: 'CGPA ${t.min.toStringAsFixed(2)}, ${MarksNeeded.number(t.waiver)}% off tuition',
+                      trailing: large ? null : status,
                     ),
-                    child: Icon(Icons.workspace_premium_rounded, color: colors.primaryCyan, size: 24),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          award.tier,
-                          style: GoogleFonts.sora(color: colors.textPrimary, fontWeight: FontWeight.w800, fontSize: 14),
-                        ),
-                        Text(
-                          '${award.waiver.toStringAsFixed(0)}% Tuition Waiver · Year ${award.forYear}',
-                          style: GoogleFonts.sora(color: colors.primaryCyan, fontWeight: FontWeight.w700, fontSize: 12),
-                        ),
-                        if (award.reason.isNotEmpty)
-                          Text(award.reason, style: GoogleFonts.sora(color: colors.secondaryText, fontSize: 11)),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            );
-          }).toList(),
-        );
-      },
+                    if (large) Padding(padding: const EdgeInsets.fromLTRB(52, 0, 16, 14), child: status),
+                  ],
+                ),
+              );
+            }(),
+          ),
+        if (awards.isNotEmpty) ...[
+          const EwuHeading('What you earned'),
+          EwuGroup(
+            children: [
+              for (final a in awards.reversed)
+                EwuRow(
+                  title: '${a.tier.replaceFirst(' 100%', '')}, year ${a.forYear}',
+                  subtitle: a.reason,
+                  trailing:
+                      Text('${MarksNeeded.number(a.waiver)}%', style: EwuText.headline(c.textPrimary, tabular: true)),
+                ),
+            ],
+          ),
+        ],
+        const SizedBox(height: EwuSpace.sm),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.info_outline_rounded, size: 18, color: c.textSecondary),
+            const SizedBox(width: EwuSpace.xs),
+            Expanded(
+              child: Text("Levels follow your programme's scholarship policy.",
+                  style: EwuText.label(c.textSecondary, weight: FontWeight.w400)),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

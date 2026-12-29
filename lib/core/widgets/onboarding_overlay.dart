@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'glass_kit.dart';
+import 'primitives/ewu_pill_button.dart';
 import '../services/tutorial_service.dart';
 import '../theme/ewu_theme_extension.dart';
 import '../theme/ewu_tokens.dart';
@@ -23,21 +23,33 @@ class OnboardingOverlay extends StatelessWidget {
   /// Tips being shown now: a screen that redraws must not stack a second copy.
   static final _showing = <String>{};
 
+  /// One set of tips per visit, so opening each page once is not a row of pop-ups.
+  static bool _shownThisSession = false;
+
+  @visibleForTesting
+  static void resetSession() {
+    _shownThisSession = false;
+    _showing.clear();
+  }
+
   static void show({
     required BuildContext context,
     required String featureKey,
     required List<OnboardingStep> steps,
     VoidCallback? onComplete,
   }) async {
+    if (TutorialService.touredThisSession || _shownThisSession) return;
     if (!_showing.add(featureKey)) return;
     try {
       if (await TutorialService().hasSeen(featureKey)) return;
-      if (!context.mounted) return;
+      if (!context.mounted || _shownThisSession) return;
+      _shownThisSession = true;
 
-      await (_open = showDialog<void>(
+      await (_open = showModalBottomSheet<void>(
         context: context,
-        barrierDismissible: false,
-        barrierColor: Colors.black.withValues(alpha: 0.8),
+        isDismissible: false,
+        enableDrag: false,
+        isScrollControlled: true,
         builder: (context) => OnboardingOverlay(
           featureKey: featureKey,
           steps: steps,
@@ -75,7 +87,6 @@ class _OnboardingDialogBody extends StatefulWidget {
 }
 
 class _OnboardingDialogBodyState extends State<_OnboardingDialogBody> {
-  final PageController _pageController = PageController();
   int _currentStep = 0;
   bool _finished = false;
 
@@ -90,136 +101,51 @@ class _OnboardingDialogBodyState extends State<_OnboardingDialogBody> {
   }
 
   @override
-  void dispose() {
-    _pageController.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final colors = context.ewuColors;
-    return Material(
-      type: MaterialType.transparency,
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: GlassContainer(
-            height: 440,
-            width: double.infinity,
-            borderRadius: 24,
-            color: colors.surface,
-            opacity: 0.94,
-            borderColor: colors.borderSubtle,
-            blur: 15,
-            child: Column(
-              children: [
-                Expanded(
-                  child: PageView.builder(
-                    controller: _pageController,
-                    onPageChanged: (idx) => setState(() => _currentStep = idx),
-                    itemCount: widget.steps.length,
-                    itemBuilder: (context, index) {
-                      final step = widget.steps[index];
-                      return Padding(
-                        padding: const EdgeInsets.all(32.0),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(step.icon, size: 56, color: colors.accent),
-                            const SizedBox(height: 24),
-                            Text(
-                              step.title,
-                              textAlign: TextAlign.center,
-                              style: EwuText.title(colors.textPrimary),
-                            ),
-                            const SizedBox(height: 12),
-                            Text(
-                              step.description,
-                              textAlign: TextAlign.center,
-                              style: EwuText.body(colors.textSecondary),
-                            ),
-                          ],
-                        ),
-                      );
-                  },
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 32, left: 32, right: 32),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        // Step Indicators
-                        Row(
-                          children: List.generate(
-                            widget.steps.length,
-                            (index) => Container(
-                              width: 8,
-                              height: 8,
-                              margin: const EdgeInsets.only(right: 6),
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: _currentStep == index
-                                    ? context.ewuColors.accent
-                                    : context.ewuColors.borderSubtle,
-                              ),
-                            ),
-                          ),
-                        ),
-                        // Action Button
-                        ElevatedButton(
-                          onPressed: () async {
-                            if (_currentStep < widget.steps.length - 1) {
-                              _pageController.nextPage(
-                                duration: const Duration(milliseconds: 300),
-                                curve: Curves.easeInOut,
-                              );
-                            } else {
-                              await _finish();
-                            }
-                          },
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: context.ewuColors.accent,
-                            foregroundColor: Colors.black,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
-                            ),
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 24, vertical: 12),
-                          ),
-                          child: Text(
-                            _currentStep < widget.steps.length - 1 ? "Next" : "Got it!",
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                      ],
+    final step = widget.steps[_currentStep];
+    final last = _currentStep == widget.steps.length - 1;
+    // The phone's back button counts as "skip", so the same tips do not come back.
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _finish();
+      },
+      child: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(EwuSpace.lg, EwuSpace.xl, EwuSpace.lg, EwuSpace.lg),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(step.title, style: EwuText.title(colors.textPrimary)),
+              if (widget.steps.length > 1) ...[
+                const SizedBox(height: EwuSpace.xxs),
+                Text('Tip ${_currentStep + 1} of ${widget.steps.length}',
+                    style: EwuText.label(colors.textSecondary, weight: FontWeight.w400)),
+              ],
+              const SizedBox(height: EwuSpace.md),
+              Text(step.description, style: EwuText.body(colors.textPrimary)),
+              const SizedBox(height: EwuSpace.lg),
+              Row(
+                children: [
+                  if (!last) ...[
+                    Expanded(
+                      child: EwuPillButton(label: 'Skip tips', variant: EwuButtonVariant.secondary, onPressed: _finish),
                     ),
-                    if (widget.steps.length > 1 && _currentStep < widget.steps.length - 1) ...[
-                      const SizedBox(height: 8),
-                      GestureDetector(
-                        onTap: () async {
-                          await _finish();
-                        },
-                        child: Text(
-                          'Skip',
-                          style: TextStyle(
-                            color: context.ewuColors.textMuted,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    ],
+                    const SizedBox(width: EwuSpace.sm),
                   ],
-                ),
+                  Expanded(
+                    child: EwuPillButton(
+                      label: last ? 'Got it!' : 'Next',
+                      onPressed: () => last ? _finish() : setState(() => _currentStep++),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
         ),
-      ),
       ),
     );
   }

@@ -1,3 +1,4 @@
+import '../../core/utils/course_utils.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
@@ -21,9 +22,6 @@ class ExceptionRepository {
     return uid == null ? null : LocalWriter(_db, Outbox(_db), uid);
   }
 
-  /// Kept for API compatibility: local reads are always current.
-  void invalidateCache() {}
-
   /// All of the user's exceptions.
   Future<List<Map<String, dynamic>>> fetchExceptions({bool forceRefresh = false}) async {
     final uid = _uid;
@@ -37,12 +35,31 @@ class ExceptionRepository {
     await w.upsert(_table, {'id': const Uuid().v4(), 'user_id': w.userId, ...row}, label: label);
   }
 
-  Future<void> addCancellation(String date, String courseCode, {bool pendingMakeup = false}) => _insert({
+  /// [sessionType] ('Theory' or 'Lab') cancels only that session; a lab and its
+  /// lecture share the course code. Without it, every session that day goes.
+  Future<void> addCancellation(String date, String courseCode, {bool pendingMakeup = false, String? sessionType}) => _insert({
         'type': 'cancel',
         'date': date,
         'course_code': courseCode,
-        'metadata': {'pendingMakeup': pendingMakeup},
-      }, 'Cancel $courseCode on $date');
+        'metadata': {
+          'pendingMakeup': pendingMakeup,
+          if (sessionType != null) 'session_type': CourseUtils.normalizeSessionType(sessionType),
+        },
+      }, 'Cancel $courseCode${sessionType != null && CourseUtils.normalizeSessionType(sessionType) == 'Lab' ? ' lab' : ''} on $date');
+
+  /// The session type a cancellation covers, or null for the whole day
+  /// (older cancellations saved before session types).
+  static String? cancelledSessionType(Map<String, dynamic> ex) {
+    final m = ex['metadata'];
+    final t = m is Map ? m['session_type']?.toString() : null;
+    return (t == null || t.isEmpty) ? null : CourseUtils.normalizeSessionType(t);
+  }
+
+  /// Whether cancellation [ex] covers a session of [sessionType].
+  static bool cancelCovers(Map<String, dynamic> ex, String sessionType) {
+    final t = cancelledSessionType(ex);
+    return t == null || t == CourseUtils.normalizeSessionType(sessionType);
+  }
 
   Future<void> addMakeupClass({
     required String date,
@@ -87,22 +104,19 @@ class ExceptionRepository {
       }, 'Class $courseCode on $date');
 
   /// Mark a pending makeup as resolved (called when the makeup is actually scheduled).
-  Future<void> resolvePendingMakeup(String originalExceptionId) async {
+  /// The metadata is replaced as a whole, so the session type goes along: without
+  /// it a cancelled lab would cancel the theory class of that day too.
+  Future<void> resolvePendingMakeup(String originalExceptionId, {String? sessionType}) async {
     await _writer?.update(_table, originalExceptionId, {
-      'metadata': {'pendingMakeup': false}
+      'metadata': {
+        'pendingMakeup': false,
+        if (sessionType != null) 'session_type': CourseUtils.normalizeSessionType(sessionType),
+      }
     }, label: 'Resolve makeup');
   }
 
   /// Remove an exception completely (undo cancel).
   Future<void> removeException(String id) async {
     await _writer?.delete(_table, id, label: 'Undo class change');
-  }
-
-  Future<String?> findExceptionId(String date, String courseCode, String type) async {
-    final rows = await fetchExceptions();
-    return rows
-        .where((r) => r['date'] == date && r['course_code'] == courseCode && r['type'] == type)
-        .map((r) => r['id']?.toString())
-        .firstOrNull;
   }
 }

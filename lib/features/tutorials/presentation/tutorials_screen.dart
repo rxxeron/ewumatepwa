@@ -1,458 +1,197 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:url_launcher/url_launcher.dart';
-import '../../../core/theme/app_colors.dart';
+
+import '../../../core/theme/ewu_theme_extension.dart';
+import '../../../core/theme/ewu_tokens.dart';
+import '../../../core/widgets/ewu_campus.dart';
+import '../../../core/widgets/ewumate_app_bar.dart';
 import '../../../core/widgets/glass_kit.dart';
-import '../../../core/widgets/onboarding_overlay.dart';
-import '../../../core/constants/onboarding_steps.dart';
+import '../../../core/widgets/primitives/ewu_empty_state.dart';
+import '../../../core/widgets/primitives/ewu_group.dart';
+import '../../../core/widgets/primitives/ewu_pill_button.dart';
+import '../../../core/widgets/primitives/ewu_search_field.dart';
+import '../../../core/widgets/primitives/ewu_stats.dart';
+import '../../onboarding/onboarding_routes.dart';
 import '../data/tutorial_model.dart';
 import '../data/tutorials_repository.dart';
 
-final _tutorialsProvider = FutureProvider<List<Tutorial>>((ref) {
-  return ref.read(tutorialsRepositoryProvider).fetchAll();
-});
+final tutorialsProvider = FutureProvider<List<Tutorial>>((ref) => ref.read(tutorialsRepositoryProvider).fetchAll());
 
-class TutorialsScreen extends ConsumerWidget {
+/// Questions students ask, answered from how the app really works.
+const quickAnswers = <String, String>{
+  'Why is a class missing?':
+      'Classes come from the sections you are in. Run Portal Sync, or add the course in the Course Browser. '
+          'On holidays and in the semester break there are no classes to show. '
+          'For an extra class on one day, use the plus in Manage Schedule.',
+  'How is my CGPA worked out?':
+      'Grade point times credits for every course, added up and divided by the credits. '
+          'If you took a course again, only your best grade counts. W and I do not count. '
+          'Each semester uses the grading scale the university had at that time.',
+  'Is my portal password safe?':
+      'Portal Sync uses it once to read your courses. It is not saved in the browser. '
+          'If you ask us to register for you in Advising, we also keep it encrypted on our server.',
+  'How do reminders work?':
+      'Before your first class of the day we remind you 60, 30 and 15 minutes ahead. '
+          'Between classes it is 30 and 15 minutes, or 5 when there is no real break. '
+          'You can add your own times in Class reminders.',
+  'My teacher is not announced. What can I do?':
+      'If you know who teaches the section, send it in Faculty Assignment with a screenshot. '
+          'We check it, and then everyone in the section sees it.',
+};
+
+class TutorialsScreen extends ConsumerStatefulWidget {
   const TutorialsScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (context.mounted) {
-        OnboardingOverlay.show(
-          context: context,
-          featureKey: OnboardingSteps.tutorialsKey,
-          steps: OnboardingSteps.tutorials,
-        );
-      }
-    });
-
-    final tutorialsAsync = ref.watch(_tutorialsProvider);
-    return FullGradientScaffold(
-      appBar: AppBar(
-        title: Text(
-          'Video Tutorials',
-          style: GoogleFonts.sora(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18),
-        ),
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 20),
-          onPressed: () => context.pop(),
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Replay Welcome Tour',
-            icon: const Icon(Icons.auto_stories_rounded, color: AppColors.primaryCyan, size: 22),
-            onPressed: () => context.push('/onboarding/welcome-tour'),
-          ),
-        ],
-      ),
-      body: tutorialsAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator(color: AppColors.primaryCyan)),
-        error: (e, _) => Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.error_outline_rounded, color: Colors.redAccent, size: 48),
-              const SizedBox(height: 12),
-              Text(
-                'Failed to load tutorials',
-                style: GoogleFonts.sora(color: Colors.white70, fontSize: 14),
-              ),
-              const SizedBox(height: 12),
-              TextButton(
-                onPressed: () => ref.refresh(_tutorialsProvider),
-                child: Text(
-                  'Retry',
-                  style: GoogleFonts.sora(color: AppColors.primaryCyan, fontWeight: FontWeight.bold),
-                ),
-              ),
-            ],
-          ),
-        ),
-        data: (tutorials) => _TutorialsContent(tutorials: tutorials, ref: ref),
-      ),
-    );
-  }
+  ConsumerState<TutorialsScreen> createState() => _TutorialsScreenState();
 }
 
-class _TutorialsContent extends StatelessWidget {
-  final List<Tutorial> tutorials;
-  final WidgetRef ref;
+class _TutorialsScreenState extends ConsumerState<TutorialsScreen> {
+  final _search = TextEditingController();
+  final _open = <String>{};
 
-  const _TutorialsContent({required this.tutorials, required this.ref});
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
-  Future<void> _launchVideo(BuildContext context, String url) async {
+  Future<void> _play(Tutorial t) async {
+    var ok = false;
     try {
-      await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
-    } catch (_) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not open video')),
-        );
-      }
+      ok = await launchUrl(Uri.parse(t.youtubeUrl), mode: LaunchMode.externalApplication);
+    } catch (_) {}
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not open the video.')));
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final featured = tutorials.where((t) => t.isFeatured).firstOrNull;
-    final rest = tutorials.where((t) => !t.isFeatured).toList();
-    final Map<String, List<Tutorial>> grouped = {};
-    for (final t in rest) {
-      grouped.putIfAbsent(t.category, () => []).add(t);
-    }
+    final c = context.ewuColors;
+    final q = _search.text.trim().toLowerCase();
+    bool hit(String s) => q.isEmpty || s.toLowerCase().contains(q);
+    final all = [...ref.watch(tutorialsProvider).value ?? const <Tutorial>[]]
+      ..sort((a, b) => a.isFeatured == b.isFeatured ? a.displayOrder.compareTo(b.displayOrder) : (a.isFeatured ? -1 : 1));
+    final videos = [for (final t in all) if (hit('${t.title} ${t.description ?? ''} ${t.category}')) t];
+    final answers = [for (final e in quickAnswers.entries) if (hit('${e.key} ${e.value}')) e];
 
-    return RefreshIndicator(
-      onRefresh: () async => ref.refresh(_tutorialsProvider),
-      color: Colors.cyanAccent,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
-        children: [
-          if (featured != null) ...
-            [
-              _FeaturedVideoCard(
-                tutorial: featured,
-                onTap: () => _launchVideo(context, featured.youtubeUrl),
-              ),
-              const SizedBox(height: 28),
-            ],
-          if (tutorials.isEmpty)
-            const Center(
-              child: Padding(
-                padding: EdgeInsets.all(40),
-                child: Text(
-                  'No tutorials available yet.\nCheck back soon!',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.white54, fontSize: 16, height: 1.6),
-                ),
-              ),
-            ),
-          ...grouped.entries.map(
-            (entry) => _CategorySection(
-              category: entry.key,
-              tutorials: entry.value,
-              onTap: (url) => _launchVideo(context, url),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _FeaturedVideoCard extends StatelessWidget {
-  final Tutorial tutorial;
-  final VoidCallback onTap;
-
-  const _FeaturedVideoCard({required this.tutorial, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
+    return FullGradientScaffold(
+      appBar: const EWUmateAppBar(title: 'Help and tutorials', showBack: true),
+      body: EwuRefresh(
+        onRefresh: () async => ref.invalidate(tutorialsProvider),
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(EwuSpace.lg, EwuSpace.xs, EwuSpace.lg, EwuSpace.xl),
           children: [
-            Container(
-              width: 4,
-              height: 18,
-              decoration: BoxDecoration(
-                color: Colors.cyanAccent,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            const SizedBox(width: 10),
-            const Text(
-              'FEATURED',
-              style: TextStyle(
-                color: Colors.cyanAccent,
-                fontSize: 11,
-                fontWeight: FontWeight.w900,
-                letterSpacing: 2,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        GestureDetector(
-          onTap: onTap,
-          child: Container(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(24),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.cyanAccent.withValues(alpha: 0.15),
-                  blurRadius: 30,
-                  spreadRadius: 2,
-                  offset: const Offset(0, 8),
+            EwuSearchField(controller: _search, hint: 'What do you need help with?', onChanged: (_) => setState(() {})),
+            if (videos.isEmpty && answers.isEmpty)
+              const Padding(
+                padding: EdgeInsets.only(top: 40),
+                child: EwuEmptyState(
+                  icon: Icons.search_off_rounded,
+                  title: 'Nothing found',
+                  subtitle: 'Try other words, or write to us from your profile.',
                 ),
-              ],
-              border: Border.all(
-                color: Colors.cyanAccent.withValues(alpha: 0.3),
-                width: 1.5,
               ),
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(22),
-              child: Stack(
-                alignment: Alignment.center,
+            if (videos.isNotEmpty) ...[
+              const EwuHeading('Start here'),
+              EwuGroup(children: [for (final t in videos) _VideoRow(t, onTap: () => _play(t))]),
+            ],
+            if (answers.isNotEmpty) ...[
+              const EwuHeading('Quick answers'),
+              EwuGroup(
                 children: [
-                  AspectRatio(
-                    aspectRatio: 16 / 9,
-                    child: tutorial.resolvedThumbnail.isNotEmpty
-                        ? Image.network(
-                            tutorial.resolvedThumbnail,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => Container(
-                              color: const Color(0xFF1E293B),
-                              child: const Icon(Icons.video_library_rounded,
-                                  color: Colors.white24, size: 60),
-                            ),
-                          )
-                        : Container(
-                            color: const Color(0xFF1E293B),
-                            child: const Icon(Icons.video_library_rounded,
-                                color: Colors.white24, size: 60),
+                  for (final e in answers)
+                    () {
+                      final open = _open.contains(e.key);
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          EwuRow(
+                            title: e.key,
+                            onTap: () => setState(() => open ? _open.remove(e.key) : _open.add(e.key)),
+                            trailing: Icon(open ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                                color: c.textMuted, semanticLabel: open ? 'Close' : 'Open'),
                           ),
-                  ),
-                  Positioned.fill(
-                    child: Container(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            Colors.transparent,
-                            Colors.black.withValues(alpha: 0.7),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  Container(
-                    width: 64,
-                    height: 64,
-                    decoration: BoxDecoration(
-                      color: Colors.cyanAccent.withValues(alpha: 0.9),
-                      shape: BoxShape.circle,
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.cyanAccent.withValues(alpha: 0.4),
-                          blurRadius: 20,
-                          spreadRadius: 4,
-                        ),
-                      ],
-                    ),
-                    child: const Icon(Icons.play_arrow_rounded,
-                        color: Colors.black, size: 36),
-                  ),
-                  Positioned(
-                    bottom: 0,
-                    left: 0,
-                    right: 0,
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Text(
-                        tutorial.title,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          height: 1.3,
-                        ),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ),
+                          if (open)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                              child: Text(e.value, style: EwuText.body(c.textSecondary)),
+                            ),
+                        ],
+                      );
+                    }(),
                 ],
               ),
-            ),
-          ),
-        ),
-        if (tutorial.description != null && tutorial.description!.isNotEmpty) ...
-          [
-            const SizedBox(height: 10),
-            Text(
-              tutorial.description!,
-              style: const TextStyle(color: Colors.white54, fontSize: 13, height: 1.5),
+            ],
+            const SizedBox(height: EwuSpace.lg),
+            EwuPillButton(
+              label: 'Show the tour again',
+              icon: Icons.replay_rounded,
+              height: 52,
+              variant: EwuButtonVariant.secondary,
+              onPressed: () => context.push(OnboardingRoutes.tour),
             ),
           ],
-      ],
-    );
-  }
-}
-
-class _CategorySection extends StatelessWidget {
-  final String category;
-  final List<Tutorial> tutorials;
-  final void Function(String url) onTap;
-
-  const _CategorySection({
-    required this.category,
-    required this.tutorials,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          child: Row(
-            children: [
-              Container(
-                width: 4,
-                height: 14,
-                decoration: BoxDecoration(
-                  color: Colors.blueAccent,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Text(
-                category.toUpperCase(),
-                style: const TextStyle(
-                  color: Colors.white60,
-                  fontSize: 10,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 1.5,
-                ),
-              ),
-            ],
-          ),
         ),
-        ...tutorials.map((t) => _VideoCard(
-              tutorial: t,
-              onTap: () => onTap(t.youtubeUrl),
-            )),
-      ],
+      ),
     );
   }
 }
 
-class _VideoCard extends StatelessWidget {
-  final Tutorial tutorial;
+class _VideoRow extends StatelessWidget {
+  final Tutorial video;
   final VoidCallback onTap;
-
-  const _VideoCard({required this.tutorial, required this.onTap});
+  const _VideoRow(this.video, {required this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    final c = context.ewuColors;
+    final about = (video.description ?? '').trim().split('\n').first.trim();
+    return InkWell(
       onTap: onTap,
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 12),
-        decoration: BoxDecoration(
-          color: const Color(0xFF1E293B).withValues(alpha: 0.6),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
-        ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
         child: Row(
           children: [
             ClipRRect(
-              borderRadius:
-                  const BorderRadius.horizontal(left: Radius.circular(16)),
+              borderRadius: BorderRadius.circular(EwuRadius.control),
               child: SizedBox(
-                width: 100,
-                height: 72,
+                width: 104,
+                height: 62,
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    tutorial.resolvedThumbnail.isNotEmpty
-                        ? Image.network(
-                            tutorial.resolvedThumbnail,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => Container(
-                              color: const Color(0xFF0F172A),
-                              child: const Icon(Icons.play_circle_outline,
-                                  color: Colors.white24, size: 28),
-                            ),
-                          )
-                        : Container(
-                            color: const Color(0xFF0F172A),
-                            child: const Icon(Icons.play_circle_outline,
-                                color: Colors.white24, size: 28),
-                          ),
+                    ColoredBox(color: c.accentTint),
+                    if (video.resolvedThumbnail.isNotEmpty)
+                      Image.network(video.resolvedThumbnail,
+                          fit: BoxFit.cover, cacheWidth: 320, errorBuilder: (_, __, ___) => const SizedBox.shrink()),
                     Center(
-                      child: Container(
-                        width: 28,
-                        height: 28,
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.5),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(Icons.play_arrow_rounded,
-                            color: Colors.white, size: 18),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(color: c.surface, shape: BoxShape.circle),
+                        child: Icon(Icons.play_circle_rounded, size: 30, color: c.accent),
                       ),
                     ),
                   ],
                 ),
               ),
             ),
+            const SizedBox(width: EwuSpace.sm),
             Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      tutorial.title,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        height: 1.3,
-                      ),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    if (tutorial.description != null &&
-                        tutorial.description!.isNotEmpty) ...
-                      [
-                        const SizedBox(height: 4),
-                        Text(
-                          tutorial.description!,
-                          style: const TextStyle(
-                              color: Colors.white38, fontSize: 11, height: 1.4),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    const SizedBox(height: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: Colors.blueAccent.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(
-                            color: Colors.blueAccent.withValues(alpha: 0.2)),
-                      ),
-                      child: Text(
-                        tutorial.category,
-                        style: const TextStyle(
-                          color: Colors.blueAccent,
-                          fontSize: 9,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.5,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(video.title, style: EwuText.body(c.textPrimary, weight: FontWeight.w600).copyWith(height: 1.3)),
+                  if (about.isNotEmpty)
+                    Text(about,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: EwuText.label(c.textSecondary, weight: FontWeight.w400)),
+                ],
               ),
-            ),
-            const Padding(
-              padding: EdgeInsets.only(right: 12),
-              child: Icon(Icons.arrow_forward_ios_rounded,
-                  color: Colors.white24, size: 14),
             ),
           ],
         ),

@@ -1,3 +1,5 @@
+import '../../../core/utils/calendar_days.dart';
+import 'package:ewumate/core/utils/normalize.dart';
 import 'package:flutter/foundation.dart';
 import '../../../core/data/db/app_database.dart';
 import '../../../core/data/repos/local_queries.dart';
@@ -39,7 +41,7 @@ class AttendanceCalendarService {
     }
 
     final resolvedTrack = CourseUtils.normalizeTrack(userTrack);
-    final cleanSem = CourseUtils.cleanSemester(semesterCode);
+    final cleanSem = normSemester(semesterCode);
 
     // 1. Semester start/end dates and 2. the weekly grid — both from the local database.
     final local = LocalQueries(AppDatabase.main);
@@ -49,25 +51,16 @@ class AttendanceCalendarService {
     final endDate = DateTime.tryParse('${activeSem?['classes_end_date'] ?? ''}') ??
         DateTime.now().add(const Duration(days: 45));
     final Map<String, dynamic> grid = await local.weeklyGrid(user.id, cleanSem);
-    final String currentCourseCodeNormalized = courseCode.toUpperCase().replaceAll(' ', '');
+    final String currentCourseCodeNormalized = normCourse(courseCode);
 
     final List<Map<String, String>> scheduledTemplates = [];
-    final Map<String, int> weekdayMap = {
-      'Monday': DateTime.monday,
-      'Tuesday': DateTime.tuesday,
-      'Wednesday': DateTime.wednesday,
-      'Thursday': DateTime.thursday,
-      'Friday': DateTime.friday,
-      'Saturday': DateTime.saturday,
-      'Sunday': DateTime.sunday,
-    };
 
     for (final entry in grid.entries) {
       final day = entry.key;
       final dayClasses = entry.value;
       if (dayClasses is List) {
         for (final c in dayClasses) {
-          final code = (c['courseCode'] ?? c['course_code'] ?? '').toString().toUpperCase().replaceAll(' ', '');
+          final code = normCourse((c['courseCode'] ?? c['course_code'] ?? '').toString());
           if (CourseUtils.areEquivalent(code, currentCourseCodeNormalized)) {
             final startTime = (c['startTime'] ?? c['start_time'] ?? '').toString();
             final endTime = (c['endTime'] ?? c['end_time'] ?? '').toString();
@@ -89,38 +82,23 @@ class AttendanceCalendarService {
       cycleType: resolvedTrack,
     );
 
-    final Set<String> holidayDates = {};
     final List<dynamic> calendarEvents = await local.calendarEvents(tableName);
-
-    for (final ev in calendarEvents) {
-      final dateStr = (ev['event_date'] ?? ev['date'] ?? '').toString();
-      final title = (ev['title'] ?? ev['name'] ?? '').toString().toLowerCase();
-      final isHoliday = ev['is_holiday'] == true ||
-          ev['type']?.toString().toLowerCase() == 'holiday' ||
-          title.contains('holiday') ||
-          title.contains('vacation') ||
-          title.contains('break') ||
-          title.contains('leave') ||
-          title.contains('off day') ||
-          title.contains('no classes');
-      if (isHoliday && dateStr.isNotEmpty) {
-        holidayDates.add(dateStr);
-      }
-    }
+    final calendarDays = CalendarDays.fromEvents(calendarEvents);
+    final Set<String> holidayDates = calendarDays.holidays;
 
     // 4. Fetch cancellations and makeups from schedule exceptions
-    final Set<String> cancelledDates = {};
+    final Map<String, Set<String>> cancelledDates = {}; // date -> session types, '*' = all
     final List<Map<String, dynamic>> courseMakeups = [];
     try {
       final exceptionsList = await ExceptionRepository().fetchExceptions();
       for (final ex in exceptionsList) {
-        final exCourse = (ex['course_code'] ?? ex['courseCode'] ?? '').toString().toUpperCase().replaceAll(' ', '');
+        final exCourse = normCourse((ex['course_code'] ?? ex['courseCode'] ?? '').toString());
         if (CourseUtils.areEquivalent(exCourse, currentCourseCodeNormalized)) {
           final dateStr = ex['date']?.toString();
           final type = ex['type']?.toString();
           if (dateStr != null && dateStr.isNotEmpty) {
             if (type == 'cancel') {
-              cancelledDates.add(dateStr);
+              (cancelledDates[dateStr] ??= {}).add(ExceptionRepository.cancelledSessionType(Map<String, dynamic>.from(ex as Map)) ?? '*');
             } else if (type == 'makeup' || type == 'manual') {
               courseMakeups.add(ex);
             }
@@ -133,15 +111,14 @@ class AttendanceCalendarService {
 
     // 5. Generate matching weekdays up to today's date
     final List<AttendanceSession> generatedSessions = [];
-    final List<int> weekdaysInt = scheduledTemplates.map((t) => weekdayMap[t['day']!]!).toSet().toList();
 
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final DateTime endLimit = endDate.isAfter(today) ? today : endDate;
 
     for (DateTime d = startDate; d.isBefore(endLimit) || d.isAtSameMomentAs(endLimit); d = d.add(const Duration(days: 1))) {
-      if (weekdaysInt.contains(d.weekday)) {
-        final dayName = DateFormat('EEEE').format(d);
+      if (scheduledTemplates.any((t) => t['day'] == calendarDays.routineDay(d))) {
+        final dayName = calendarDays.routineDay(d);
         final dayTemplates = scheduledTemplates.where((t) => t['day'] == dayName).toList();
         for (final temp in dayTemplates) {
           final sType = CourseUtils.normalizeSessionType(temp['type']);
@@ -206,7 +183,7 @@ class AttendanceCalendarService {
       if (!CourseUtils.isSessionMarked(markedDates, dateStr, sessionType)) {
         if (holidayDates.contains(dateStr)) {
           markedDates[key] = 'holiday';
-        } else if (cancelledDates.contains(dateStr)) {
+        } else if (cancelledDates[dateStr]?.any((t) => t == '*' || t == sessionType) ?? false) {
           markedDates[key] = 'cancelled';
         }
       }

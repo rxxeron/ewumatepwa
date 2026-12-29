@@ -1,10 +1,12 @@
-import 'dart:io';
+import 'package:ewumate/core/utils/normalize.dart';
 import 'package:flutter/material.dart';
+import '../../../../core/theme/ewu_theme_extension.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:file_picker/file_picker.dart';
 
 import '../../../../core/repositories/office_hours_repository.dart';
 import '../../../../core/providers/academic_providers.dart';
+import '../../../../core/theme/app_colors.dart';
 
 class SubmitOfficeHoursSheet extends ConsumerStatefulWidget {
   final String facultyInitials;
@@ -89,7 +91,7 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Error picking file: $e'),
-          backgroundColor: Colors.redAccent,
+          backgroundColor: context.ewuColors.error,
         ),
       );
     }
@@ -103,10 +105,10 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
       builder: (context, child) {
         return Theme(
           data: Theme.of(context).copyWith(
-            colorScheme: const ColorScheme.dark(
-              primary: Colors.cyanAccent,
-              surface: Color(0xFF1E293B),
-              onSurface: Colors.white,
+            colorScheme: ColorScheme.dark(
+              primary: context.ewuColors.accent,
+              surface: context.ewuColors.surfaceRaised,
+              onSurface: context.ewuColors.textPrimary,
             ),
           ),
           child: child!,
@@ -128,10 +130,10 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
       builder: (context, child) {
         return Theme(
           data: Theme.of(context).copyWith(
-            colorScheme: const ColorScheme.dark(
-              primary: Colors.cyanAccent,
-              surface: Color(0xFF1E293B),
-              onSurface: Colors.white,
+            colorScheme: ColorScheme.dark(
+              primary: context.ewuColors.accent,
+              surface: context.ewuColors.surfaceRaised,
+              onSurface: context.ewuColors.textPrimary,
             ),
           ),
           child: child!,
@@ -164,7 +166,7 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Please select times for Slot #${i + 1} ($day)'),
-            backgroundColor: Colors.redAccent,
+            backgroundColor: context.ewuColors.error,
           ),
         );
         return;
@@ -177,7 +179,7 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Start time must be before end time in Slot #${i + 1} ($day)'),
-            backgroundColor: Colors.redAccent,
+            backgroundColor: context.ewuColors.error,
           ),
         );
         return;
@@ -187,9 +189,9 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
     // 2. Verify proof file is selected
     if (_selectedFile == null || _selectedFile!.path == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        SnackBar(
           content: Text('Please upload a proof document (PDF or Image)'),
-          backgroundColor: Colors.redAccent,
+          backgroundColor: context.ewuColors.error,
         ),
       );
       return;
@@ -214,10 +216,10 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
       }).toList();
 
       final activeSemester = ref.read(academicStateProvider).value;
-      final semesterCode = activeSemester?.currentSemesterCode ?? 'Summer 2026';
+      final semesterCode = activeSemester?.currentSemesterCode ?? semesterLabel(termOn(DateTime.now()));
 
       await repo.submitOfficeHours(
-        file: File(_selectedFile!.path!),
+        fileBytes: await _selectedFile!.readAsBytes(),
         fileName: _selectedFile!.name,
         facultyInitials: widget.facultyInitials,
         slots: formattedSlots,
@@ -229,7 +231,7 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: const Text('Successfully submitted office hours for verification!'),
-            backgroundColor: Colors.green.withValues(alpha: 0.9),
+            backgroundColor: context.ewuColors.success.withValues(alpha: 0.9),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -240,7 +242,7 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Submission failed: $e'),
-            backgroundColor: Colors.redAccent,
+            backgroundColor: context.ewuColors.error,
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -261,9 +263,8 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
     return Container(
       padding: EdgeInsets.fromLTRB(20, 20, 20, bottomInset + 30),
       decoration: BoxDecoration(
-        color: const Color(0xFF0F172A),
+        color: context.ewuColors.surfaceRaised,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
       ),
       child: SingleChildScrollView(
         child: Form(
@@ -279,7 +280,7 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
                   height: 4,
                   margin: const EdgeInsets.only(bottom: 20),
                   decoration: BoxDecoration(
-                    color: Colors.white24,
+                    color: context.ewuColors.borderSubtle,
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
@@ -292,10 +293,10 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
+                      Text(
                         'Submit Office Hours',
                         style: TextStyle(
-                          color: Colors.white,
+                          color: context.ewuColors.textPrimary,
                           fontSize: 20,
                           fontWeight: FontWeight.bold,
                         ),
@@ -303,8 +304,8 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
                       const SizedBox(height: 4),
                       Text(
                         'FACULTY: ${widget.facultyInitials}',
-                        style: const TextStyle(
-                          color: Colors.cyanAccent,
+                        style: TextStyle(
+                          color: context.ewuColors.accent,
                           fontSize: 12,
                           fontWeight: FontWeight.bold,
                           letterSpacing: 0.5,
@@ -313,7 +314,7 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
                     ],
                   ),
                   IconButton(
-                    icon: const Icon(Icons.close_rounded, color: Colors.white54),
+                    icon: Icon(Icons.close_rounded, color: context.ewuColors.textMuted),
                     onPressed: () => Navigator.of(context).pop(),
                   ),
                 ],
@@ -333,9 +334,8 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
                     margin: const EdgeInsets.only(bottom: 16),
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.02),
+                      color: context.ewuColors.textPrimary.withValues(alpha: 0.02),
                       borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -346,16 +346,16 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
                           children: [
                             Text(
                               'SLOT #${index + 1}',
-                              style: const TextStyle(
-                                color: Colors.cyanAccent,
-                                fontSize: 11,
+                              style: TextStyle(
+                                color: context.ewuColors.accent,
+                                fontSize: 12,
                                 fontWeight: FontWeight.bold,
                                 letterSpacing: 1.2,
                               ),
                             ),
                             if (_slots.length > 1)
                               IconButton(
-                                icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 20),
+                                icon: Icon(Icons.delete_outline_rounded, color: context.ewuColors.error, size: 20),
                                 padding: EdgeInsets.zero,
                                 constraints: const BoxConstraints(),
                                 onPressed: () => _removeSlot(index),
@@ -365,25 +365,24 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
                         const SizedBox(height: 12),
 
                         // Day Dropdown
-                        const Text(
+                        Text(
                           'DAY',
-                          style: TextStyle(color: Colors.white38, fontSize: 10, fontWeight: FontWeight.bold),
+                          style: TextStyle(color: context.ewuColors.textMuted, fontSize: 12, fontWeight: FontWeight.bold),
                         ),
                         const SizedBox(height: 6),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 14),
                           decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.02),
+                            color: context.ewuColors.textPrimary.withValues(alpha: 0.02),
                             borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: Colors.white10),
                           ),
                           child: DropdownButtonHideUnderline(
                             child: DropdownButton<String>(
                               value: day,
-                              dropdownColor: const Color(0xFF1E293B),
-                              icon: const Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white38),
+                              dropdownColor: context.ewuColors.surfaceRaised,
+                              icon: Icon(Icons.keyboard_arrow_down_rounded, color: context.ewuColors.textMuted),
                               isExpanded: true,
-                              style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
+                              style: TextStyle(color: context.ewuColors.textPrimary, fontSize: 14, fontWeight: FontWeight.w600),
                               items: _daysOfWeek.map((String value) {
                                 return DropdownMenuItem<String>(
                                   value: value,
@@ -403,9 +402,9 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
                         const SizedBox(height: 14),
 
                         // Time Pickers Row
-                        const Text(
+                        Text(
                           'TIME RANGE',
-                          style: TextStyle(color: Colors.white38, fontSize: 10, fontWeight: FontWeight.bold),
+                          style: TextStyle(color: context.ewuColors.textMuted, fontSize: 12, fontWeight: FontWeight.bold),
                         ),
                         const SizedBox(height: 6),
                         Row(
@@ -417,9 +416,8 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
                                   decoration: BoxDecoration(
-                                    color: Colors.white.withValues(alpha: 0.02),
+                                    color: context.ewuColors.textPrimary.withValues(alpha: 0.02),
                                     borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(color: Colors.white10),
                                   ),
                                   child: Row(
                                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -427,19 +425,19 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
                                       Text(
                                         startTime != null ? _formatTimeOfDay(startTime) : 'Start Time',
                                         style: TextStyle(
-                                          color: startTime != null ? Colors.white : Colors.white30,
+                                          color: startTime != null ? context.ewuColors.textPrimary : context.ewuColors.textMuted,
                                           fontSize: 13,
                                           fontWeight: FontWeight.bold,
                                         ),
                                       ),
-                                      const Icon(Icons.access_time_rounded, color: Colors.white38, size: 16),
+                                      Icon(Icons.access_time_rounded, color: context.ewuColors.textMuted, size: 16),
                                     ],
                                   ),
                                 ),
                               ),
                             ),
                             const SizedBox(width: 8),
-                            const Text('to', style: TextStyle(color: Colors.white38, fontSize: 12, fontWeight: FontWeight.bold)),
+                            Text('to', style: TextStyle(color: context.ewuColors.textMuted, fontSize: 12, fontWeight: FontWeight.bold)),
                             const SizedBox(width: 8),
                             Expanded(
                               child: InkWell(
@@ -448,9 +446,8 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
                                   decoration: BoxDecoration(
-                                    color: Colors.white.withValues(alpha: 0.02),
+                                    color: context.ewuColors.textPrimary.withValues(alpha: 0.02),
                                     borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(color: Colors.white10),
                                   ),
                                   child: Row(
                                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -458,12 +455,12 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
                                       Text(
                                         endTime != null ? _formatTimeOfDay(endTime) : 'End Time',
                                         style: TextStyle(
-                                          color: endTime != null ? Colors.white : Colors.white30,
+                                          color: endTime != null ? context.ewuColors.textPrimary : context.ewuColors.textMuted,
                                           fontSize: 13,
                                           fontWeight: FontWeight.bold,
                                         ),
                                       ),
-                                      const Icon(Icons.access_time_rounded, color: Colors.white38, size: 16),
+                                      Icon(Icons.access_time_rounded, color: context.ewuColors.textMuted, size: 16),
                                     ],
                                   ),
                                 ),
@@ -480,14 +477,14 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
               // ADD SLOT BUTTON
               OutlinedButton.icon(
                 onPressed: _addSlot,
-                icon: const Icon(Icons.add_rounded, color: Colors.cyanAccent, size: 18),
-                label: const Text(
+                icon: Icon(Icons.add_rounded, color: context.ewuColors.accent, size: 18),
+                label: Text(
                   'Add Another Time Slot',
-                  style: TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 13),
+                  style: TextStyle(color: context.ewuColors.accent, fontWeight: FontWeight.bold, fontSize: 13),
                 ),
                 style: OutlinedButton.styleFrom(
                   padding: const EdgeInsets.symmetric(vertical: 12),
-                  side: BorderSide(color: Colors.cyanAccent.withValues(alpha: 0.4), width: 1.5),
+                  side: BorderSide(color: context.ewuColors.accent.withValues(alpha: 0.4), width: 1.5),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(16),
                   ),
@@ -496,60 +493,60 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
               const SizedBox(height: 28),
 
               // OFFICE ROOM SECTION
-              const Text(
+              Text(
                 'OFFICE ROOM',
                 style: TextStyle(
-                  color: Colors.cyanAccent,
-                  fontSize: 11,
+                  color: context.ewuColors.accent,
+                  fontSize: 12,
                   fontWeight: FontWeight.bold,
                   letterSpacing: 1.2,
                 ),
               ),
               const SizedBox(height: 4),
-              const Text(
+              Text(
                 'Enter the office room number where this faculty member sits.',
-                style: TextStyle(color: Colors.white38, fontSize: 11),
+                style: TextStyle(color: context.ewuColors.textMuted, fontSize: 12),
               ),
               const SizedBox(height: 12),
               TextFormField(
                 controller: _roomController,
-                style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
+                style: TextStyle(color: context.ewuColors.textPrimary, fontSize: 14, fontWeight: FontWeight.w600),
                 decoration: InputDecoration(
                   hintText: 'e.g., SAC 402, Annex 501',
-                  hintStyle: const TextStyle(color: Colors.white30, fontSize: 13),
+                  hintStyle: TextStyle(color: context.ewuColors.textMuted, fontSize: 13),
                   filled: true,
-                  fillColor: Colors.white.withValues(alpha: 0.02),
+                  fillColor: context.ewuColors.textPrimary.withValues(alpha: 0.02),
                   contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(16),
-                    borderSide: const BorderSide(color: Colors.white10),
+                    borderSide: BorderSide(color: context.ewuColors.borderSubtle),
                   ),
                   enabledBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(16),
-                    borderSide: const BorderSide(color: Colors.white10),
+                    borderSide: BorderSide(color: context.ewuColors.borderSubtle),
                   ),
                   focusedBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(16),
-                    borderSide: const BorderSide(color: Colors.cyanAccent, width: 1.5),
+                    borderSide: BorderSide(color: context.ewuColors.accent, width: 1.5),
                   ),
                 ),
               ),
               const SizedBox(height: 28),
 
               // UPLOAD PROOF SECTION
-              const Text(
+              Text(
                 'VERIFICATION PROOF',
                 style: TextStyle(
-                  color: Colors.cyanAccent,
-                  fontSize: 11,
+                  color: context.ewuColors.accent,
+                  fontSize: 12,
                   fontWeight: FontWeight.bold,
                   letterSpacing: 1.2,
                 ),
               ),
               const SizedBox(height: 4),
-              const Text(
+              Text(
                 'Provide one notice, flyer, outline, or syllabus image/PDF confirming these hours.',
-                style: TextStyle(color: Colors.white38, fontSize: 11),
+                style: TextStyle(color: context.ewuColors.textMuted, fontSize: 12),
               ),
               const SizedBox(height: 12),
 
@@ -557,23 +554,22 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.02),
+                    color: context.ewuColors.textPrimary.withValues(alpha: 0.02),
                     borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: Colors.cyanAccent.withValues(alpha: 0.3)),
                   ),
                   child: Row(
                     children: [
                       Container(
                         padding: const EdgeInsets.all(8),
                         decoration: BoxDecoration(
-                          color: Colors.cyanAccent.withValues(alpha: 0.1),
+                          color: context.ewuColors.accent.withValues(alpha: 0.1),
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Icon(
                           _selectedFile!.name.split('.').last.toLowerCase() == 'pdf'
                               ? Icons.picture_as_pdf_rounded
                               : Icons.image_rounded,
-                          color: Colors.cyanAccent,
+                          color: context.ewuColors.accent,
                           size: 20,
                         ),
                       ),
@@ -584,8 +580,8 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
                            children: [
                              Text(
                                _selectedFile!.name,
-                               style: const TextStyle(
-                                 color: Colors.white,
+                               style: TextStyle(
+                                 color: context.ewuColors.textPrimary,
                                  fontWeight: FontWeight.bold,
                                  fontSize: 13,
                                ),
@@ -594,14 +590,14 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
                              ),
                              const SizedBox(height: 2),
                              Text(
-                               '${(((_selectedFile!.lengthSync() ?? 0)) / 1024 / 1024).toStringAsFixed(2)} MB',
-                               style: const TextStyle(color: Colors.white38, fontSize: 10),
+                               '${((_selectedFile!.lengthSync() ?? 0) / 1024 / 1024).toStringAsFixed(2)} MB',
+                               style: TextStyle(color: context.ewuColors.textMuted, fontSize: 12),
                              ),
                            ],
                         ),
                       ),
                       IconButton(
-                        icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 20),
+                        icon: Icon(Icons.delete_outline_rounded, color: context.ewuColors.error, size: 20),
                         onPressed: () {
                           setState(() {
                             _selectedFile = null;
@@ -618,30 +614,25 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
                   child: Container(
                     padding: const EdgeInsets.symmetric(vertical: 20),
                     decoration: BoxDecoration(
-                      color: Colors.cyanAccent.withValues(alpha: 0.01),
+                      color: context.ewuColors.accent.withValues(alpha: 0.01),
                       borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: Colors.cyanAccent.withValues(alpha: 0.15),
-                        width: 1.5,
-                        style: BorderStyle.solid,
-                      ),
                     ),
                     child: Column(
                       children: [
-                        Icon(Icons.add_photo_alternate_outlined, color: Colors.cyanAccent, size: 24),
+                        Icon(Icons.add_photo_alternate_outlined, color: context.ewuColors.accent, size: 24),
                         const SizedBox(height: 8),
-                        const Text(
+                        Text(
                           'Attach Image or PDF proof',
                           style: TextStyle(
-                            color: Colors.white,
+                            color: context.ewuColors.textPrimary,
                             fontSize: 13,
                             fontWeight: FontWeight.bold,
                           ),
                         ),
                         const SizedBox(height: 2),
-                        const Text(
+                        Text(
                           'Max 10MB (PDF, JPG, PNG)',
-                          style: TextStyle(color: Colors.white24, fontSize: 10),
+                          style: TextStyle(color: context.ewuColors.borderSubtle, fontSize: 12),
                         ),
                       ],
                     ),
@@ -654,8 +645,8 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
               ElevatedButton(
                 onPressed: _isSubmitting ? null : _submit,
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.cyanAccent,
-                  foregroundColor: Colors.black,
+                  backgroundColor: context.ewuColors.accent,
+                  foregroundColor: AppColors.onAccent,
                   padding: const EdgeInsets.symmetric(vertical: 16),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(16),
@@ -663,12 +654,12 @@ class _SubmitOfficeHoursSheetState extends ConsumerState<SubmitOfficeHoursSheet>
                   elevation: 0,
                 ),
                 child: _isSubmitting
-                    ? const SizedBox(
+                    ? SizedBox(
                         height: 20,
                         width: 20,
                         child: CircularProgressIndicator(
                           strokeWidth: 2.5,
-                          color: Colors.black,
+                          color: AppColors.onAccent,
                         ),
                       )
                     : const Text(

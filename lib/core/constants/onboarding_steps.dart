@@ -11,73 +11,28 @@ class OnboardingSteps {
 
   static const List<OnboardingStep> welcomeTour = [
     OnboardingStep(
-      title: 'Welcome to EWUmate 🎓',
-      description:
-          'Your complete academic companion for East West University. '
-          "Let's take a quick tour of everything you can do!",
+      title: 'Your campus in one app',
+      description: 'Classes, marks, deadlines and advising for East West University students.',
       icon: Icons.school_rounded,
     ),
     OnboardingStep(
-      title: 'Dashboard',
-      description:
-          "Your academic hub — see today's classes, upcoming deadlines, "
-          'pending tasks, and important announcements all in one glance.',
+      title: 'Always know what is next',
+      description: 'Home shows your next class, its room and how long you have.',
       icon: Icons.grid_view_rounded,
     ),
     OnboardingStep(
-      title: 'Task Manager',
-      description:
-          'Create assignments, quizzes, and project deadlines. '
-          'Set reminders so you never miss a submission.',
-      icon: Icons.check_circle_rounded,
-    ),
-    OnboardingStep(
-      title: 'Semester Progress',
-      description:
-          'Track your live CGPA projection, course-by-course marks breakdown, '
-          'attendance, and scholarship eligibility in real time.',
+      title: 'See how each course is going',
+      description: 'Add your marks as you get them. Progress shows your CGPA and what you still need.',
       icon: Icons.auto_graph_rounded,
     ),
     OnboardingStep(
-      title: 'Schedule Manager',
-      description:
-          'View your weekly class routine, manage time slots, and get '
-          'notifications before each class starts.',
-      icon: Icons.calendar_today_rounded,
+      title: 'Never miss a deadline',
+      description: 'Save a quiz, lab or assignment under Tasks and we remind you before it is due.',
+      icon: Icons.check_circle_outline_rounded,
     ),
     OnboardingStep(
-      title: 'Services Hub',
-      description:
-          'Generate assignment cover pages, browse faculty directory, access '
-          'the Study Vault for shared materials, and more.',
-      icon: Icons.widgets_rounded,
-    ),
-    OnboardingStep(
-      title: 'Pre-Advising Planner',
-      description:
-          'Plan your next semester courses, generate optimized section '
-          'combinations, and save drafts — all before the portal opens.',
-      icon: Icons.event_note_rounded,
-    ),
-    OnboardingStep(
-      title: 'Course Browser',
-      description:
-          'Browse active and upcoming semester courses, view section details, '
-          'and save courses to your enrollment plan.',
-      icon: Icons.search_rounded,
-    ),
-    OnboardingStep(
-      title: 'Degree Progress',
-      description:
-          "Visualize how many credits you've completed vs. remaining, track "
-          'prerequisite chains, and see your graduation timeline.',
-      icon: Icons.bar_chart_rounded,
-    ),
-    OnboardingStep(
-      title: 'Portal Sync',
-      description:
-          'Sync your official EWU portal data — enrolled courses, grades, and '
-          'routine — directly into EWUmate.',
+      title: 'Let the portal fill it in',
+      description: 'Portal Sync brings in your timetable, teachers and grades. Advising helps you pick sections early.',
       icon: Icons.cloud_sync_rounded,
     ),
   ];
@@ -88,31 +43,13 @@ class OnboardingSteps {
   static const String dashboardKey = 'screen_dashboard';
   static const List<OnboardingStep> dashboard = [
     OnboardingStep(
-      title: 'Your Academic Hub',
-      description:
-          "Welcome to your dashboard! Here you'll find your classes, "
-          'deadlines, and important university updates.',
-      icon: Icons.dashboard_rounded,
+      title: 'Your day starts here',
+      description: 'Your next class, today\'s timetable and what is due are all on Home.',
+      icon: Icons.grid_view_rounded,
     ),
     OnboardingStep(
-      title: 'Quick Actions',
-      description:
-          'Use the shortcut pills to jump to your Routine, CGPA Calculator, '
-          'Faculty Directory, or Tasks instantly.',
-      icon: Icons.touch_app_rounded,
-    ),
-    OnboardingStep(
-      title: 'Live Schedule',
-      description:
-          'Your daily classes appear here automatically. '
-          "We'll remind you 15 minutes before they start!",
-      icon: Icons.calendar_today_rounded,
-    ),
-    OnboardingStep(
-      title: 'Pull to Refresh',
-      description:
-          'Swipe down anywhere to refresh your dashboard data, '
-          'or tap the refresh icon in the top bar.',
+      title: 'Pull down for the latest',
+      description: 'Swipe down on Home, or tap the arrow on top, to load new changes.',
       icon: Icons.refresh_rounded,
     ),
   ];
@@ -281,25 +218,6 @@ class OnboardingSteps {
           'Tap any upcoming course to view details and save it to your '
           'enrollment plan for next semester.',
       icon: Icons.bookmark_add_rounded,
-    ),
-  ];
-
-  // Advising & Faculty List
-  static const String advisingKey = 'screen_advising_v2';
-  static const List<OnboardingStep> advising = [
-    OnboardingStep(
-      title: 'Faculty List & Advising',
-      description:
-          'Check live faculty names, sections, timings, and seat counts. '
-          'Tap the rocket icon at the top right to open Advising Sniper.',
-      icon: Icons.school_rounded,
-    ),
-    OnboardingStep(
-      title: 'Pick Courses & Combos',
-      description:
-          'Select your courses and rank as many faculty preferences as you want. '
-          'Clash-free combinations are generated automatically.',
-      icon: Icons.playlist_add_check_rounded,
     ),
   ];
 

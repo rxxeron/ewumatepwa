@@ -1,30 +1,33 @@
+import 'package:ewumate/core/utils/normalize.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/models/faculty.dart';
 import '../../../core/models/faculty_office_hour.dart';
 import '../../../core/repositories/office_hours_repository.dart';
 import '../../../core/providers/academic_providers.dart';
-import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/ewu_theme_extension.dart';
 import '../../../core/widgets/ewumate_app_bar.dart';
 import '../../../core/widgets/glass_kit.dart';
+import 'widgets/submit_faculty_review_sheet.dart';
 import 'widgets/submit_office_hours_sheet.dart';
+import '../../../core/models/faculty_review.dart';
+import '../../../core/repositories/auth_repository.dart';
+import '../../../core/theme/ewu_tokens.dart';
+import '../../../core/widgets/primitives/ewu_pill_button.dart';
+import '../../../core/widgets/primitives/ewu_tabs.dart';
 import 'widgets/details/faculty_hero_card.dart';
 import 'widgets/details/faculty_about_tab.dart';
 import 'widgets/details/faculty_courses_tab.dart';
 import 'widgets/details/faculty_office_hours_tab.dart';
 import 'widgets/details/faculty_reviews_tab.dart';
-import 'widgets/details/faculty_contact_tab.dart';
-import 'widgets/details/faculty_bottom_bar.dart';
 
 // Riverpod Provider to fetch approved office hours for the active semester
 final approvedOfficeHoursProvider = FutureProvider.family<List<FacultyOfficeHour>, String>((ref, initials) async {
   final activeSemester = ref.watch(academicStateProvider).value;
-  final semesterCode = activeSemester?.currentSemesterCode ?? 'Summer 2026';
+  final semesterCode = activeSemester?.currentSemesterCode ?? semesterLabel(termOn(DateTime.now()));
   return ref.watch(officeHoursRepositoryProvider).getApprovedOfficeHours(initials, semesterCode);
 });
 
@@ -41,13 +44,14 @@ class FacultyDetailsScreen extends ConsumerStatefulWidget {
 }
 
 class _FacultyDetailsScreenState extends ConsumerState<FacultyDetailsScreen> with SingleTickerProviderStateMixin {
-  late TabController _tabController;
+  static const _tabs = ['About', 'Courses', 'Hours', 'Reviews', 'Contact'];
+  static const _hours = 2, _reviews = 3;
 
-  @override
-  void initState() {
-    super.initState();
-    _tabController = TabController(length: 5, vsync: this);
-  }
+  // The button at the bottom belongs to the open tab.
+  late final TabController _tabController = TabController(length: _tabs.length, vsync: this)
+    ..addListener(() => setState(() {}));
+
+  Faculty get _faculty => widget.faculty;
 
   @override
   void dispose() {
@@ -55,99 +59,79 @@ class _FacultyDetailsScreenState extends ConsumerState<FacultyDetailsScreen> wit
     super.dispose();
   }
 
-  void _copyEmail(BuildContext context, String email) {
+  void _say(String text) => ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(text)));
+
+  void _copyEmail(String email) {
     HapticFeedback.lightImpact();
     Clipboard.setData(ClipboardData(text: email));
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                color: AppColors.primaryCyan.withValues(alpha: 0.15),
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(Icons.check_rounded, color: AppColors.primaryCyan, size: 16),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                'Email copied: $email',
-                style: GoogleFonts.sora(
-                  color: Colors.white,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
-        ),
-        backgroundColor: const Color(0xFF0D2342),
-        behavior: SnackBarBehavior.floating,
-        elevation: 8,
-        margin: const EdgeInsets.fromLTRB(16, 0, 16, 20),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: AppColors.primaryCyan.withValues(alpha: 0.3)),
-        ),
-        duration: const Duration(milliseconds: 1600),
-      ),
-    );
+    _say('Email copied');
   }
 
-  Future<void> _launchEmail(String email) async {
-    final Uri params = Uri(scheme: 'mailto', path: email);
-    if (await canLaunchUrl(params)) {
-      await launchUrl(params);
-    }
+  Future<void> _open(Uri uri, String problem) async {
+    var ok = false;
+    try {
+      ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {}
+    if (!ok && mounted) _say(problem);
   }
 
-  Future<void> _launchUrl(String url) async {
-    final Uri uri = Uri.parse(url);
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    }
+  void _sendEmail(String email) => _open(Uri(scheme: 'mailto', path: email), 'No email app found. Copy the address instead.');
+
+  void _openUrl(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri != null) _open(uri, 'Could not open the link.');
   }
 
-  void _showSubmitOfficeHoursSheet(BuildContext context) {
-    showModalBottomSheet(
+  Future<void> _sendOfficeHours() async {
+    final sent = await showModalBottomSheet<dynamic>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) {
-        return SubmitOfficeHoursSheet(
-          facultyInitials: widget.faculty.shortName,
-        );
-      },
-    ).then((success) {
-      if (success == true && mounted) {
-        ref.invalidate(approvedOfficeHoursProvider(widget.faculty.shortName));
-      }
-    });
+      builder: (_) => SubmitOfficeHoursSheet(facultyInitials: _faculty.shortName),
+    );
+    if (sent == true && mounted) ref.invalidate(approvedOfficeHoursProvider(_faculty.shortName));
+  }
+
+  /// A student has one review for each teacher, so a second one edits the first.
+  Future<void> _review(FacultyReview? existing) async {
+    if (ref.read(currentUserProvider) == null) return _say('Please sign in to write a review.');
+    final sent = await showSubmitFacultyReviewSheet(
+      context,
+      facultyInitials: _faculty.shortName,
+      facultyName: _faculty.fullName,
+      currentSemester:
+          ref.read(academicStateProvider).value?.currentSemesterCode ?? semesterLabel(termOn(DateTime.now())),
+      existingReview: existing,
+    );
+    if (sent != true || !mounted) return;
+    ref.invalidate(facultyApprovedReviewsProvider(_faculty.shortName));
+    ref.invalidate(facultyMyReviewsProvider(_faculty.shortName));
   }
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.ewuColors;
-    final photoUrl = widget.faculty.photoUrl;
-    final isLiveUrl = photoUrl != null && photoUrl.startsWith('http');
-    debugPrint('🔍 FACULTY PHOTO DEBUG: initials=${widget.faculty.shortName}, name=${widget.faculty.fullName}, photoUrl="$photoUrl", isLiveUrl=$isLiveUrl');
-    final activeSemesterAsync = ref.watch(academicStateProvider);
+    final c = context.ewuColors;
+    final initials = _faculty.shortName;
+    final email = _faculty.email ?? '', page = _faculty.profileUrl ?? '';
+    final mine = ref.watch(facultyMyReviewsProvider(initials)).value?.firstOrNull;
+    final (String, VoidCallback)? button = switch (_tabController.index) {
+      _hours => ('Send new office hours', _sendOfficeHours),
+      _reviews => (mine == null ? 'Write a review' : 'Edit your review', () => _review(mine)),
+      _ => email.isEmpty ? null : ('Copy Official Email', () => _copyEmail(email)),
+    };
 
     return FullGradientScaffold(
       appBar: EWUmateAppBar(
         title: 'Faculty Details',
         showBack: true,
         actions: [
-          if (widget.faculty.profileUrl != null && widget.faculty.profileUrl!.isNotEmpty)
+          if (page.isNotEmpty)
             IconButton(
-              icon: const Icon(Icons.public_rounded, color: AppColors.primaryCyan),
-              onPressed: () => _launchUrl(widget.faculty.profileUrl!),
-              tooltip: 'Official Web Profile',
+              icon: Icon(Icons.open_in_new_rounded, color: c.textPrimary),
+              onPressed: () => _openUrl(page),
+              tooltip: 'University page',
             ),
         ],
       ),
@@ -155,124 +139,44 @@ class _FacultyDetailsScreenState extends ConsumerState<FacultyDetailsScreen> wit
         children: [
           Expanded(
             child: NestedScrollView(
-              headerSliverBuilder: (context, innerBoxIsScrolled) {
-                return [
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                      child: FacultyHeroCard(
-                        faculty: widget.faculty,
-                        colors: colors,
-                        isLiveUrl: isLiveUrl,
-                        photoUrl: photoUrl,
-                        onSendEmail: _launchEmail,
-                        onCopyEmail: (email) => _copyEmail(context, email),
-                      ),
-                    ),
+              headerSliverBuilder: (context, _) => [
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(EwuSpace.lg, EwuSpace.xs, EwuSpace.lg, EwuSpace.xs),
+                    child: FacultyHeroCard(faculty: _faculty, onSendEmail: _sendEmail),
                   ),
-                  SliverPersistentHeader(
-                    pinned: true,
-                    delegate: _SliverTabBarDelegate(
-                      TabBar(
-                        controller: _tabController,
-                        isScrollable: true,
-                        tabAlignment: TabAlignment.start,
-                        indicatorColor: AppColors.primaryCyan,
-                        indicatorWeight: 3.0,
-                        indicatorSize: TabBarIndicatorSize.label,
-                        labelColor: AppColors.primaryCyan,
-                        unselectedLabelColor: colors.textTertiary,
-                        labelStyle: GoogleFonts.sora(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 13,
-                        ),
-                        unselectedLabelStyle: GoogleFonts.sora(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 13,
-                        ),
-                        tabs: [
-                          const Tab(text: 'About'),
-                          const Tab(text: 'Courses'),
-                          const Tab(text: 'Office Hours'),
-                          Tab(
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Text('Reviews'),
-                                const SizedBox(width: 4),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF10B981),
-                                    borderRadius: BorderRadius.circular(5),
-                                  ),
-                                  child: const Text(
-                                    'NEW',
-                                    style: TextStyle(
-                                      fontSize: 8.5,
-                                      fontWeight: FontWeight.w900,
-                                      color: Colors.white,
-                                      letterSpacing: 0.5,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const Tab(text: 'Contact'),
-                        ],
-                      ),
-                      backgroundColor: colors.surfaceNavyBlue,
-                    ),
-                  ),
-                ];
-              },
+                ),
+                SliverPersistentHeader(
+                  pinned: true,
+                  delegate: _SliverTabBarDelegate(ewuTabBar(context, _tabController, _tabs), backgroundColor: c.bg),
+                ),
+              ],
               body: TabBarView(
                 controller: _tabController,
                 children: [
-                  // TAB 1: About
-                  FacultyAboutTab(
-                    faculty: widget.faculty,
-                    colors: colors,
-                    onOpenUrl: _launchUrl,
-                  ),
-
-                  // TAB 2: Class Schedule (Courses)
-                  FacultyCoursesTab(
-                    facultyShortName: widget.faculty.shortName,
-                    activeSemesterAsync: activeSemesterAsync,
-                  ),
-
-                  // TAB 3: Office Hours
+                  FacultyAboutTab(faculty: _faculty),
+                  FacultyCoursesTab(facultyShortName: initials, activeSemesterAsync: ref.watch(academicStateProvider)),
                   FacultyOfficeHoursTab(
-                    officeHoursAsync: ref.watch(approvedOfficeHoursProvider(widget.faculty.shortName)),
-                    onAddOfficeHours: () => _showSubmitOfficeHoursSheet(context),
-                    onOpenUrl: _launchUrl,
+                    officeHoursAsync: ref.watch(approvedOfficeHoursProvider(initials)),
+                    officeRoom: _faculty.officeRoom,
+                    onOpenUrl: _openUrl,
                   ),
-
-                  // TAB 4: Rigorous Student Reviews & Evaluations
-                  FacultyReviewsTab(
-                    faculty: widget.faculty,
-                    colors: colors,
-                    currentSemester: activeSemesterAsync.value?.currentSemesterCode ?? 'Summer 2026',
-                  ),
-
-                  // TAB 5: Contact (Strictly zero mobile phone numbers)
-                  FacultyContactTab(
-                    faculty: widget.faculty,
-                    colors: colors,
-                    onSendEmail: _launchEmail,
-                    onOpenUrl: _launchUrl,
-                  ),
+                  FacultyReviewsTab(initials: initials, onEdit: _review),
+                  FacultyContactTab(faculty: _faculty, onSendEmail: _sendEmail, onOpenUrl: _openUrl),
                 ],
               ),
             ),
           ),
-
-          // Bottom Sticky "Copy Email" Action
-          if (widget.faculty.email != null && widget.faculty.email!.isNotEmpty)
-            FacultyBottomBar(
-              onCopyEmail: () => _copyEmail(context, widget.faculty.email!),
+          if (button != null)
+            SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(EwuSpace.lg, EwuSpace.xs, EwuSpace.lg, EwuSpace.md),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: EwuPillButton(label: button.$1, height: 52, onPressed: button.$2),
+                ),
+              ),
             ),
         ],
       ),

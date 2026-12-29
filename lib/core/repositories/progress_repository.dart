@@ -1,3 +1,4 @@
+import 'package:ewumate/core/utils/normalize.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
@@ -12,7 +13,7 @@ import '../data/sync/outbox.dart';
 import 'auth_repository.dart';
 
 import 'package:ewumate/core/providers/academic_providers.dart';
-import 'package:ewumate/core/utils/course_utils.dart';
+import 'package:ewumate/core/academics/academic_stats_providers.dart';
 
 part 'progress_repository.g.dart';
 
@@ -38,9 +39,6 @@ class ProgressRepository {
     return out;
   }
 
-  Future<List<SemesterCourseMarks>> getCourseMarks(String userId, String semesterCode) async =>
-      _parseMarks(await _marks.semesterRows(userId, semesterCode));
-
   Stream<List<SemesterCourseMarks>> watchCourseMarks(String userId, String semesterCode) =>
       _marks.watchSemesterRows(userId, semesterCode).map(_parseMarks);
 
@@ -61,23 +59,8 @@ class ProgressRepository {
     return out;
   }
 
-  Future<List<SemesterSummary>> getSemesterSummaries(String userId) async =>
-      _parseSummaries(await _db.getRows('semester_summaries'), userId);
-
   Stream<List<SemesterSummary>> watchSemesterSummaries(String userId) =>
       _db.watchRows('semester_summaries').map((rows) => _parseSummaries(rows, userId));
-
-  Future<List<SemesterSummary>> getSemesterSummariesByIds(List<String> ids) async {
-    if (ids.isEmpty) return [];
-    final summaryMap = <String, SemesterSummary>{};
-    for (final r in await _db.getRows('semester_summaries')) {
-      if (!ids.contains(r['id'])) continue;
-      try {
-        summaryMap[r['id'] as String] = SemesterSummary.fromJson(r);
-      } catch (_) {}
-    }
-    return ids.where(summaryMap.containsKey).map((id) => summaryMap[id]!).toList();
-  }
 
   Future<Map<String, dynamic>?> getProgramDetails(String programCode) async {
     final local = (await _db.getRows('programs'))
@@ -112,13 +95,24 @@ Stream<List<SemesterCourseMarks>> currentSemesterMarks(Ref ref) async* {
   }
   yield* ref
       .watch(progressRepositoryProvider)
-      .watchCourseMarks(user.id, CourseUtils.cleanSemester(semCode))
+      .watchCourseMarks(user.id, normSemester(semCode))
       .map((list) => list.where((m) => m.courseCode.length <= 15).toList());
 }
 
+/// Semester summaries, newest first: computed on the device from the
+/// student's completed courses (A4), or the server's `semester_summaries`
+/// rows while no completed courses are stored locally.
 @riverpod
-Stream<List<SemesterSummary>> allSemesterSummaries(Ref ref) {
+Stream<List<SemesterSummary>> allSemesterSummaries(Ref ref) async* {
   final user = ref.watch(currentUserProvider);
-  if (user == null) return Stream.value(const []);
-  return ref.watch(progressRepositoryProvider).watchSemesterSummaries(user.id);
+  if (user == null) {
+    yield const [];
+    return;
+  }
+  final local = await ref.watch(localAcademicStatsProvider.future);
+  if (local != null) {
+    yield local.summaries;
+    return;
+  }
+  yield* ref.watch(progressRepositoryProvider).watchSemesterSummaries(user.id);
 }

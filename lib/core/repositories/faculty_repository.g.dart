@@ -52,40 +52,6 @@ final class FacultyRepositoryProvider extends $FunctionalProvider<
 
 String _$facultyRepositoryHash() => r'c5a9319ddbc27370aa77f6c2a5b2d7bc1a27149a';
 
-@ProviderFor(allFaculty)
-final allFacultyProvider = AllFacultyProvider._();
-
-final class AllFacultyProvider extends $FunctionalProvider<
-        AsyncValue<List<Faculty>>, List<Faculty>, FutureOr<List<Faculty>>>
-    with $FutureModifier<List<Faculty>>, $FutureProvider<List<Faculty>> {
-  AllFacultyProvider._()
-      : super(
-          from: null,
-          argument: null,
-          retry: null,
-          name: r'allFacultyProvider',
-          isAutoDispose: true,
-          dependencies: null,
-          $allTransitiveDependencies: null,
-        );
-
-  @override
-  String debugGetCreateSourceHash() => _$allFacultyHash();
-
-  @$internal
-  @override
-  $FutureProviderElement<List<Faculty>> $createElement(
-          $ProviderPointer pointer) =>
-      $FutureProviderElement(pointer);
-
-  @override
-  FutureOr<List<Faculty>> create(Ref ref) {
-    return allFaculty(ref);
-  }
-}
-
-String _$allFacultyHash() => r'3d9b2f46b95c436c7d900e33b7779277154af39b';
-
 @ProviderFor(facultySections)
 final facultySectionsProvider = FacultySectionsFamily._();
 

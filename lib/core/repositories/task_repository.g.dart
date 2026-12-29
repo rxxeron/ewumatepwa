@@ -50,39 +50,6 @@ final class TaskRepositoryProvider
 
 String _$taskRepositoryHash() => r'e049b86d616e43c22c92039019b3c3e97ea807ab';
 
-@ProviderFor(activeTasksConfig)
-final activeTasksConfigProvider = ActiveTasksConfigProvider._();
-
-final class ActiveTasksConfigProvider extends $FunctionalProvider<
-        AsyncValue<List<Task>>, List<Task>, FutureOr<List<Task>>>
-    with $FutureModifier<List<Task>>, $FutureProvider<List<Task>> {
-  ActiveTasksConfigProvider._()
-      : super(
-          from: null,
-          argument: null,
-          retry: null,
-          name: r'activeTasksConfigProvider',
-          isAutoDispose: true,
-          dependencies: null,
-          $allTransitiveDependencies: null,
-        );
-
-  @override
-  String debugGetCreateSourceHash() => _$activeTasksConfigHash();
-
-  @$internal
-  @override
-  $FutureProviderElement<List<Task>> $createElement($ProviderPointer pointer) =>
-      $FutureProviderElement(pointer);
-
-  @override
-  FutureOr<List<Task>> create(Ref ref) {
-    return activeTasksConfig(ref);
-  }
-}
-
-String _$activeTasksConfigHash() => r'e5f0817e06cc56e22adc8f91c95858389a5fe22e';
-
 @ProviderFor(allTasksStream)
 final allTasksStreamProvider = AllTasksStreamProvider._();
 

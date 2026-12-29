@@ -1,6 +1,9 @@
+import '../../../core/utils/course_utils.dart';
 import 'dart:async';
+import '../../../core/widgets/app_feedback.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:go_router/go_router.dart';
@@ -11,6 +14,7 @@ import '../../dashboard/dashboard_logic.dart';
 import '../../dashboard/dashboard_repository.dart';
 import '../../dashboard/exception_repository.dart';
 import '../../../core/widgets/glass_kit.dart';
+import '../../../core/widgets/animations/skeleton_loader.dart';
 import '../../../core/widgets/ewumate_app_bar.dart';
 import '../../../core/providers/academic_providers.dart';
 import '../../../core/repositories/profile_repository.dart';
@@ -19,13 +23,17 @@ import '../../../core/data/repos/local_queries.dart';
 import '../../../core/data/sync/scope_catalog.dart';
 import 'widgets/pending_events_tab.dart';
 import 'widgets/add_manual_class_sheet.dart';
+import 'widgets/cancel_class_sheet.dart';
 import 'widgets/schedule_upcoming_tab.dart';
 import 'widgets/schedule_past_tab.dart';
 import '../../../../core/theme/ewu_theme_extension.dart';
-import '../../../core/theme/app_colors.dart';
+import '../../../../core/theme/ewu_tokens.dart';
 import '../../../core/widgets/onboarding_overlay.dart';
 import '../../../core/constants/onboarding_steps.dart';
 import 'package:google_fonts/google_fonts.dart';
+import '../../advising/advising_routes.dart';
+import 'widgets/schedule_week_tab.dart';
+import '../../../core/widgets/ewu_campus.dart';
 
 class ScheduleScreen extends ConsumerStatefulWidget {
   const ScheduleScreen({super.key});
@@ -104,7 +112,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
             body: Center(
               child: Text(
                 'No active semester found.',
-                style: GoogleFonts.sora(color: Colors.white70, fontSize: 14),
+                style: GoogleFonts.inter(color: context.ewuColors.textSecondary, fontSize: 14),
               ),
             ),
           );
@@ -113,16 +121,21 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
         final track = profile?.track; // Use track hint
         
         return DefaultTabController(
-          length: 3,
+          length: 4,
           child: FullGradientScaffold(
             appBar: EWUmateAppBar(
               title: "Manage Schedule",
               actions: [
                 IconButton(
+                  tooltip: "Add Class",
+                  icon: Icon(Icons.add_rounded, color: context.ewuColors.accent),
+                  onPressed: () => _showAddClassModal(semCode),
+                ),
+                IconButton(
                   tooltip: "Sync Routine from Portal",
-                  icon: const Icon(Icons.cloud_sync_rounded, color: AppColors.primaryCyan),
+                  icon: Icon(Icons.cloud_sync_rounded, color: context.ewuColors.accent),
                   onPressed: () async {
-                    await context.push('/portal-sync');
+                    await context.push(AdvisingHub.tab(AdvisingHubTab.portal));
                     if (!mounted) return;
                     ref.invalidate(currentSemesterCodeProvider);
                     if (_semesterCode != null) {
@@ -132,40 +145,43 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                 ),
               ],
               bottom: TabBar(
-                indicatorColor: AppColors.primaryCyan,
+                // Four names: they scroll when large text makes them wider than the phone.
+                isScrollable: true,
+                tabAlignment: TabAlignment.center,
+                labelPadding: const EdgeInsets.symmetric(horizontal: 12),
+                indicatorColor: context.ewuColors.accent,
                 indicatorWeight: 3,
-                labelColor: AppColors.primaryCyan,
-                unselectedLabelColor: AppColors.secondaryText,
-                labelStyle: GoogleFonts.sora(
+                labelColor: context.ewuColors.accent,
+                unselectedLabelColor: context.ewuColors.textSecondary,
+                labelStyle: GoogleFonts.inter(
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
                   letterSpacing: -0.2,
                 ),
-                unselectedLabelStyle: GoogleFonts.sora(
+                unselectedLabelStyle: GoogleFonts.inter(
                   fontSize: 13,
                   fontWeight: FontWeight.w500,
                 ),
                 tabs: const [
                   Tab(text: "Upcoming"),
+                  Tab(text: "Week"),
                   Tab(text: "Past 7 Days"),
                   Tab(text: "Pending Events"),
                 ],
               ),
             ),
-            body: RefreshIndicator(
+            body: EwuRefresh(
               onRefresh: () async {
                 ref.invalidate(currentSemesterCodeProvider);
                 if (_semesterCode != null) {
                   await _loadDataForSemester(_semesterCode!);
                 }
               },
-              color: AppColors.primaryCyan,
-              backgroundColor: AppColors.surfaceNavyBlue,
               child: FutureBuilder(
                 future: _loadDataForSemester(semCode, track: track),
                 builder: (context, snapshot) {
                   if (snapshot.connectionState == ConnectionState.waiting && _loading) {
-                    return const Center(child: CircularProgressIndicator(color: AppColors.primaryCyan));
+                    return const ListViewSkeleton(itemCount: 5, itemHeight: 84);
                   }
   
                   return TabBarView(
@@ -182,13 +198,19 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                           });
                         },
                         onSyncRoutine: () async {
-                          await context.push('/portal-sync');
+                          await context.push(AdvisingHub.tab(AdvisingHubTab.portal));
                     if (!mounted) return;
                           ref.invalidate(currentSemesterCodeProvider);
                           if (_semesterCode != null) {
                             _loadDataForSemester(_semesterCode!);
                           }
                         },
+                        onDeleteClass: _showDeleteDialog,
+                        onCancelClass: _showCancelDialog,
+                      ),
+                      ScheduleWeekTab(
+                        days: _twoWeekSchedule,
+                        allTasks: userTasks,
                         onDeleteClass: _showDeleteDialog,
                         onCancelClass: _showCancelDialog,
                       ),
@@ -204,18 +226,11 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                 },
               ),
             ),
-            floatingActionButton: FloatingActionButton(
-              onPressed: () => _showAddClassModal(semCode),
-              backgroundColor: AppColors.primaryCyan,
-              elevation: 4,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              child: const Icon(Icons.add_rounded, color: AppColors.primaryNavy, size: 28),
-            ),
           ),
         );
       },
       loading: () => const FullGradientScaffold(
-        body: Center(child: CircularProgressIndicator(color: AppColors.primaryCyan)),
+        body: SafeArea(child: ListViewSkeleton(itemCount: 5, itemHeight: 84)),
       ),
       error: (e, _) => FullGradientScaffold(
         body: Center(
@@ -224,7 +239,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
             child: Text(
               AuthErrorUtils.getFriendlyMessage(e),
               textAlign: TextAlign.center,
-              style: GoogleFonts.sora(color: Colors.redAccent, fontSize: 14),
+              style: GoogleFonts.inter(color: context.ewuColors.error, fontSize: 14),
             ),
           ),
         ),
@@ -313,9 +328,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
     } catch (e) {
       if (kDebugMode) debugPrint("Error loading schedule: $e");
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AuthErrorUtils.getFriendlyMessage(e))),
-        );
+        showAppSnackBar(context, AuthErrorUtils.getFriendlyMessage(e), kind: AppSnackKind.error);
       }
     } finally {
       if (mounted) {
@@ -324,109 +337,53 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
     }
   }
 
-  void _showCancelDialog(ScheduleItem item, String dateStr) {
-    final colors = context.ewuColors;
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: colors.surfaceNavyBlue,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: BorderSide(color: colors.borderSubtle),
-        ),
-        title: Text(
-          'Cancel Session',
-          style: GoogleFonts.sora(color: colors.textPrimary, fontWeight: FontWeight.bold, fontSize: 17),
-        ),
-        content: Text(
-          'Cancel ${item.courseCode} on $dateStr?\nYou can schedule a makeup later from "Pending Events".',
-          style: GoogleFonts.sora(color: colors.textSecondary, fontSize: 13, height: 1.4),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text('Back', style: GoogleFonts.sora(color: colors.textSecondary, fontSize: 13)),
-          ),
-          TextButton(
-             onPressed: () async {
-                Navigator.pop(ctx);
-                try {
-                  await _exceptionRepo.addCancellation(dateStr, item.courseCode, pendingMakeup: true);
-                  await _invalidateDashboardCache();
-                  _loadData();
-                } catch (e) {
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(AuthErrorUtils.getFriendlyMessage(e))),
-                    );
-                  }
-                }
-             },
-             child: Text('Confirm (Skip Makeup)', style: GoogleFonts.sora(color: colors.accentAlert, fontWeight: FontWeight.bold, fontSize: 13)),
-          ),
-          ElevatedButton(
-             style: ElevatedButton.styleFrom(
-               backgroundColor: colors.primaryCyan,
-               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-             ),
-             onPressed: () {
-                Navigator.pop(ctx);
-                _showAddClassModal(_semesterCode!,
-                  originalCancelCode: item.courseCode,
-                  originalCancelDateStr: dateStr,
-                  sessionType: item.sessionType,
-                );
-             },
-             child: Text('Schedule Makeup', style: GoogleFonts.sora(color: colors.primaryNavy, fontWeight: FontWeight.bold, fontSize: 13)),
-          ),
-        ]
-      )
-    );
+  Future<void> _showCancelDialog(ScheduleItem item, String dateStr) async {
+    final choice = await askCancelClass(context, item, DateTime.tryParse(dateStr));
+    if (choice == null || !mounted) return;
+    if (choice == CancelChoice.makeup) {
+      final length = CourseUtils.parseTimeToDouble(item.endTime) - CourseUtils.parseTimeToDouble(item.startTime);
+      return _showAddClassModal(
+        _semesterCode!,
+        originalCancelCode: item.courseCode,
+        originalCancelDateStr: dateStr,
+        sessionType: item.sessionType,
+        minutes: length > 0 ? (length * 60).round() : 90,
+      );
+    }
+    try {
+      await _exceptionRepo.addCancellation(dateStr, item.courseCode, pendingMakeup: true, sessionType: item.sessionType);
+      await _invalidateDashboardCache();
+      _loadData();
+      if (mounted) showAppSnackBar(context, 'Cancelled. Set a makeup any time in Pending Events.');
+    } catch (e) {
+      if (mounted) showAppSnackBar(context, AuthErrorUtils.getFriendlyMessage(e), kind: AppSnackKind.error);
+    }
   }
 
-  void _showDeleteDialog(ScheduleItem item, String dateStr) {
-    final colors = context.ewuColors;
-    showDialog(
+  Future<void> _showDeleteDialog(ScheduleItem item, String dateStr) async {
+    final day = DateTime.tryParse(dateStr);
+    final yes = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: colors.surfaceNavyBlue,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: BorderSide(color: colors.borderSubtle),
-        ),
-        title: Text(
-          'Delete Entry',
-          style: GoogleFonts.sora(color: colors.textPrimary, fontWeight: FontWeight.bold, fontSize: 17),
-        ),
-        content: Text(
-          'Delete ${item.courseCode} on $dateStr?',
-          style: GoogleFonts.sora(color: colors.textSecondary, fontSize: 13),
-        ),
+      builder: (context) => AlertDialog(
+        title: const Text('Delete this class?'),
+        content: Text('You added ${item.courseCode}${day == null ? '' : ' on ${DateFormat('EEEE d MMMM').format(day)}'}.'),
         actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Keep it')),
           TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text('Back', style: GoogleFonts.sora(color: colors.textSecondary, fontSize: 13)),
-          ),
-          TextButton(
-            onPressed: () async {
-              Navigator.pop(ctx);
-              try {
-                await _exceptionRepo.removeException(item.id);
-                await _invalidateDashboardCache();
-                _loadData();
-              } catch (e) {
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(AuthErrorUtils.getFriendlyMessage(e))),
-                  );
-                }
-              }
-            },
-            child: Text('Confirm Delete', style: GoogleFonts.sora(color: colors.accentAlert, fontWeight: FontWeight.bold, fontSize: 13)),
+            onPressed: () => Navigator.pop(context, true),
+            child: Text('Delete', style: EwuText.label(context.ewuColors.error)),
           ),
         ],
       ),
     );
+    if (yes != true) return;
+    try {
+      await _exceptionRepo.removeException(item.id);
+      await _invalidateDashboardCache();
+      _loadData();
+    } catch (e) {
+      if (mounted) showAppSnackBar(context, AuthErrorUtils.getFriendlyMessage(e), kind: AppSnackKind.error);
+    }
   }
 
   void _showAddClassModal(String semesterCode, {
@@ -434,13 +391,12 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
     String? originalCancelDateStr,
     String? resolveExceptionId,
     String? sessionType,
+    int minutes = 90,
   }) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+    showAppSheet<void>(
+      context,
       builder: (ctx) => AddManualClassSheet(
-        semesterCode: semesterCode,
+        minutes: minutes,
         enrolledCourses: _enrolledCourses,
         originalCancelCode: originalCancelCode,
         originalCancelDateStr: originalCancelDateStr,
@@ -469,6 +425,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
           _semesterCode!,
           originalCancelCode: code,
           resolveExceptionId: action['id'].toString(),
+          sessionType: ExceptionRepository.cancelledSessionType(Map<String, dynamic>.from(action)),
         );
       },
     );

@@ -24,10 +24,3 @@ const materialKinds = <String, List<String>>{
 /// "Mid questions" for a stored "Mid Question".
 String materialKindName(String? stored) =>
     materialKinds.entries.where((e) => e.value.contains(stored)).firstOrNull?.key ?? (stored ?? 'Other');
-
-/// "MAT" for "MAT 101": the letters a course code starts with.
-String courseSubject(String? code) => RegExp(r'^[A-Z]+').stringMatch((code ?? '').trim().toUpperCase()) ?? '';
-
-/// "All" and then the subjects of [codes], in order.
-List<String> courseSubjects(Iterable<String?> codes) =>
-    ['All', ...({for (final c in codes) courseSubject(c)}..remove('')).toList()..sort()];

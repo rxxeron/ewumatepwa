@@ -1,13 +1,13 @@
+import 'package:ewumate/core/utils/normalize.dart';
 import 'package:ewumate/core/providers/academic_providers.dart';
+import 'package:ewumate/core/academics/academic_stats_providers.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:ewumate/core/models/semester_analytics.dart';
-import 'package:ewumate/core/models/user_semester_state.dart';
 import 'package:ewumate/core/data/data_providers.dart';
 import 'package:ewumate/core/data/db/app_database.dart';
 import 'package:ewumate/core/data/sync/scope_catalog.dart';
 import 'package:ewumate/core/repositories/auth_repository.dart';
-import 'package:ewumate/core/utils/course_utils.dart';
 
 part 'dashboard_repository.g.dart';
 
@@ -30,27 +30,30 @@ class DashboardRepository {
     }
     // New install: the user scope has not completed its first pull yet, so read
     // the row from the server once. After that, a missing local row is real.
-    // A failed read is rethrown so the screen shows its error state instead of
-    // zeros that look like real figures.
-    return Supabase.instance.client
-        .from(table)
-        .select()
-        .eq('user_id', userId)
-        .eq('semester_code', CourseUtils.cleanSemester(semesterCode))
-        .maybeSingle();
+    try {
+      return await Supabase.instance.client
+          .from(table)
+          .select()
+          .eq('user_id', userId)
+          .eq('semester_code', normSemester(semesterCode))
+          .maybeSingle();
+    } catch (_) {
+      return null;
+    }
   }
 
-  Future<bool> _userScopeSynced(String userId) => _db.isScopeSynced(ScopeCatalog.userScope(userId));
+  Future<bool> _userScopeSynced(String userId) async {
+    final state = await (_db.select(_db.syncScopes)
+          ..where((t) => t.scope.equals(ScopeCatalog.userScope(userId))))
+        .getSingleOrNull();
+    return state?.cursor != null;
+  }
 
   Future<SemesterAnalytics?> getAnalytics(String userId, String semesterCode) async {
     final row = await _row('semester_analytics', userId, semesterCode);
     return row == null ? null : SemesterAnalytics.fromJson(row);
   }
 
-  Future<UserSemesterState?> getUserSemesterState(String userId, String semesterCode) async {
-    final row = await _row('user_semester_states', userId, semesterCode);
-    return row == null ? null : UserSemesterState.fromJson(row);
-  }
 }
 
 @riverpod
@@ -66,20 +69,11 @@ Future<SemesterAnalytics?> currentAnalytics(Ref ref) async {
   final user = ref.watch(currentUserProvider);
   if (user == null) return null;
 
-  final semCode = ref.watch(currentSemesterCodeProvider).value ?? 'Spring2026';
-  final safeSem = CourseUtils.cleanSemester(semCode);
+  final semCode = ref.watch(currentSemesterCodeProvider).value ?? termOn(DateTime.now());
+  final safeSem = normSemester(semCode);
+  // Computed on the device (A4); the server row only while nothing is stored locally.
+  final local = await ref.watch(localSemesterAnalyticsProvider(safeSem).future);
+  if (local != null) return local;
   return repo.getAnalytics(user.id, safeSem);
 }
 
-@riverpod
-Future<UserSemesterState?> currentSemesterState(
-  Ref ref,
-) async {
-  final repo = ref.watch(dashboardRepositoryProvider);
-  final user = ref.watch(currentUserProvider);
-  if (user == null) return null;
-
-  final semCode = ref.watch(currentSemesterCodeProvider).value ?? 'Spring2026';
-  final safeSem = CourseUtils.cleanSemester(semCode);
-  return repo.getUserSemesterState(user.id, safeSem);
-}

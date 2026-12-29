@@ -8,6 +8,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'support/bundled_fonts.dart';
 
 void main() {
+  setUp(OnboardingOverlay.resetSession);
+
   setUpAll(loadBundledFonts);
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
@@ -70,5 +72,19 @@ void main() {
     ));
     await tester.pumpWidget(const SizedBox());
     expect(() => RefreshUtils.refreshAcademicData(kept), returnsNormally);
+  });
+
+  testWidgets('only one set of tips is shown per visit', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    late BuildContext ctx;
+    await tester.pumpWidget(MaterialApp(home: Builder(builder: (c) { ctx = c; return const SizedBox(); })));
+    for (final key in ['first', 'second']) {
+      OnboardingOverlay.show(context: ctx, featureKey: key, steps: [
+        OnboardingStep(title: 'Tip $key', description: 'Text', icon: Icons.info),
+      ]);
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('Tip first'), findsOneWidget);
+    expect(find.text('Tip second'), findsNothing);
   });
 }
