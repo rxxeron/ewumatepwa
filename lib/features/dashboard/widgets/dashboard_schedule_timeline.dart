@@ -5,9 +5,8 @@ import '../../../core/theme/ewu_theme_extension.dart';
 import '../../../core/utils/date_utils.dart' as date_util;
 import '../../../core/utils/time_utils.dart';
 import '../dashboard_logic.dart';
-import '../../../core/widgets/primitives/ewu_surface_card.dart';
+import 'day_off_card.dart';
 import '../../schedule/presentation/widgets/class_session_tile.dart';
-import '../../../core/theme/ewu_tokens.dart';
 
 class DashboardScheduleTimeline extends StatelessWidget {
   final Map<String, dynamic> data;
@@ -73,30 +72,37 @@ class DashboardScheduleTimeline extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Text(
-              title,
-              style: GoogleFonts.sora(
-                fontSize: 18,
-                fontWeight: FontWeight.w700,
-                color: colors.primaryText,
-                letterSpacing: -0.3,
+            Flexible(
+              child: Text(
+                title,
+                style: GoogleFonts.sora(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  color: colors.primaryText,
+                  letterSpacing: -0.3,
+                ),
               ),
             ),
-            Text(
-              displayDate,
-              style: GoogleFonts.inter(
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
-                color: colors.secondaryText,
+            const SizedBox(width: 12),
+            Flexible(
+              child: Text(
+                displayDate,
+                textAlign: TextAlign.end,
+                style: GoogleFonts.inter(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: colors.secondaryText,
+                ),
               ),
             ),
           ],
         ),
         const SizedBox(height: 14),
         if (status == 'holiday') ...[
-          _DayOff(
+          DayOffCard(
+            holiday: true,
             title: reason.isNotEmpty ? reason : 'University holiday',
-            text: 'The campus is closed. No regular classes today.',
+            text: 'The campus is closed, so there are no classes. Time to relax!',
           ),
           if (schedule.isNotEmpty) ...[
             const SizedBox(height: 20),
@@ -113,38 +119,15 @@ class DashboardScheduleTimeline extends StatelessWidget {
           ],
         ]
         else if (status == 'chill')
-          _DayOff(title: 'No classes', text: reason.isNotEmpty ? reason : 'Enjoy your free day.')
+          DayOffCard(title: 'No classes', text: reason.isNotEmpty ? reason : 'Have a coffee and enjoy your free day.')
         else if (schedule.isEmpty)
-          _DayOff(
+          DayOffCard(
             title: isToday ? 'No more classes today' : 'No classes',
-            text: isToday ? 'You are done for the day.' : 'Nothing is planned for this day.',
+            text: isToday ? 'You are done for the day. Time to relax.' : 'Have a coffee and enjoy your free day.',
           )
         else
           ...schedule.map((item) => ClassSessionTile(item: item)),
       ],
-    );
-  }
-}
-
-/// A day without classes, said in one card.
-class _DayOff extends StatelessWidget {
-  final String title;
-  final String text;
-  const _DayOff({required this.title, required this.text});
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.ewuColors;
-    return EwuSurfaceCard(
-      padding: const EdgeInsets.all(18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(title, style: EwuText.title(colors.textPrimary)),
-          const SizedBox(height: 6),
-          Text(text, style: EwuText.body(colors.textSecondary)),
-        ],
-      ),
     );
   }
 }

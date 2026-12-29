@@ -87,7 +87,7 @@ class FacultyListScreen extends ConsumerWidget {
                             style: EwuText.headline(c.textPrimary)),
                         const SizedBox(height: EwuSpace.xxs),
                         Text(
-                          latest.time == null ? 'Opens in the app.' : 'Updated ${_when(latest.time!)}. Opens in the app.',
+                          latest.time == null ? 'Opens in a new tab.' : 'Updated ${_when(latest.time!)}. Opens in a new tab.',
                           style: EwuText.label(c.textSecondary, weight: FontWeight.w400),
                         ),
                         const SizedBox(height: EwuSpace.sm),
