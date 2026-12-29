@@ -45,7 +45,7 @@ const _allowed = <String, int>{
   'lib/features/onboarding/onboarding_repository.dart|enrollments': 5,
   'lib/features/onboarding/onboarding_repository.dart|profiles': 6,
   'lib/features/onboarding/onboarding_repository.dart|semester_course_marks': 2,
-  'lib/features/services/repositories/portal_sync_repository.dart|completed_courses': 2,
+  'lib/features/services/repositories/portal_sync_repository.dart|completed_courses': 3,
   'lib/features/services/repositories/portal_sync_repository.dart|courses_*': 1,
   'lib/features/services/repositories/portal_sync_repository.dart|enrollments': 4,
   'lib/features/services/repositories/portal_sync_repository.dart|profiles': 2,
@@ -53,9 +53,6 @@ const _allowed = <String, int>{
   'lib/features/services/repositories/portal_sync_repository.dart|user_semester_states': 1,
 
   // PWA only: files with no importer (deleted from the app as unreachable).
-  'lib/core/widgets/portal_sync_modal.dart|profiles': 1,
-  'lib/core/widgets/portal_sync_modal.dart|completed_courses': 2,
-  'lib/core/widgets/portal_sync_modal.dart|enrollments': 2,
   'lib/features/onboarding/presentation/onboarding_screen.dart|programs': 1,
   'lib/features/dashboard/widgets/pre_course_assessment_dialog.dart|app_config': 1,
 };

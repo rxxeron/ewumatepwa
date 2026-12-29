@@ -37,6 +37,23 @@ String normSemester(String? s) {
   return yearFirst == null ? c : '${yearFirst.group(2)}${yearFirst.group(1)}';
 }
 
+/// Canonical course code: uppercase, no spaces/dashes/underscores
+/// ("cse 101", "CSE-101" -> "CSE101"). Matches the server's sync.norm_course().
+String normCourse(String? code) => (code ?? '').trim().toUpperCase().replaceAll(RegExp(r'[-_\s]'), '');
+
+/// The semester before [s] ("spring2027" -> "fall2026"), or null if unparseable.
+/// Bi-semester tracks have no summer.
+String? previousSemester(String? s, {bool biSemester = false}) {
+  final order = semesterOrder(s);
+  if (order == null) return null;
+  final year = order ~/ 10;
+  return switch (order % 10) {
+    1 => 'fall${year - 1}',
+    2 => 'spring$year',
+    _ => biSemester ? 'spring$year' : 'summer$year',
+  };
+}
+
 /// Monotonic chronological key for a semester ("spring2026" -> 20261,
 /// "summer2026" -> 20262, "fall2026" -> 20263), or null if unparseable.
 int? semesterOrder(String? s) {

@@ -7,6 +7,7 @@ import '../../../core/data/repos/local_first.dart';
 import '../../../core/providers/supabase_provider.dart';
 import '../../../core/utils/course_utils.dart';
 import '../../../core/services/portal_service.dart';
+import 'history_sync_plan.dart';
 
 final portalSyncRepositoryProvider = Provider<PortalSyncRepository>((ref) {
   final supabase = ref.watch(supabaseClientProvider);
@@ -169,26 +170,27 @@ class PortalSyncRepository {
     }
   }
 
-  /// Syncs completed course records
+  /// Brings the finished courses in line with the portal's grade sheet. The new
+  /// grades are saved before anything is removed, so a lost connection never
+  /// leaves a student without their courses.
   Future<void> syncAcademicHistory({
     required String userId,
     required List<Map<String, dynamic>> parsedGrades,
   }) async {
-    final List<Map<String, dynamic>> completedRows = [];
-    for (final c in parsedGrades) {
-      completedRows.add({
-        'user_id': userId,
-        'course_code': c['course_code'],
-        'grade': c['grade'],
-        'grade_point': c['grade_point'],
-        'credits': c['credits'],
-        'semester_code': CourseUtils.cleanSemester(c['semester_code'] ?? ''),
-      });
-    }
-
-    if (completedRows.isNotEmpty) {
-      await _supabase.from('completed_courses').delete().eq('user_id', userId);
-      await _supabase.from('completed_courses').insert(completedRows);
+    if (parsedGrades.isEmpty) return;
+    final existing = await _supabase
+        .from('completed_courses')
+        .select('id, course_code, semester_code')
+        .eq('user_id', userId);
+    final plan = planHistorySync(
+      userId: userId,
+      existing: List<Map<String, dynamic>>.from(existing),
+      sheet: parsedGrades,
+    );
+    if (plan.save.isEmpty) return;
+    await _supabase.from('completed_courses').upsert(plan.save, onConflict: 'user_id,course_code,semester_code');
+    if (plan.removeIds.isNotEmpty) {
+      await _supabase.from('completed_courses').delete().eq('user_id', userId).inFilter('id', plan.removeIds);
     }
   }
 

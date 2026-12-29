@@ -10,8 +10,6 @@ class PortalSyncStartView extends StatelessWidget {
   final List<Map<String, dynamic>> availableSemesters;
   final Map<String, dynamic>? selectedSemester;
   final ValueChanged<Map<String, dynamic>?> onSelectSemester;
-  final bool rememberCredentials;
-  final ValueChanged<bool> onToggleRememberCredentials;
 
   const PortalSyncStartView({
     super.key,
@@ -24,8 +22,6 @@ class PortalSyncStartView extends StatelessWidget {
     this.availableSemesters = const [],
     this.selectedSemester,
     required this.onSelectSemester,
-    required this.rememberCredentials,
-    required this.onToggleRememberCredentials,
   });
 
   @override
@@ -283,52 +279,6 @@ class PortalSyncStartView extends StatelessWidget {
                 border: InputBorder.none,
                 contentPadding: const EdgeInsets.symmetric(vertical: 14),
               ),
-            ),
-          ),
-          const SizedBox(height: 16),
-
-          // Remember Credentials Switch
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: BoxDecoration(
-              color: const Color(0xFF071426),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: rememberCredentials ? const Color(0x6619D9F5) : Colors.white10),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  rememberCredentials ? Icons.bookmark_added_rounded : Icons.bookmark_border_rounded,
-                  color: rememberCredentials ? const Color(0xFF19D9F5) : const Color(0xFF64748B),
-                  size: 22,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        "Remember on this device",
-                        style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        "Saved securely in local storage only. Never sent to database.",
-                        style: TextStyle(
-                          color: rememberCredentials ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
-                          fontSize: 11,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Switch(
-                  value: rememberCredentials,
-                  activeThumbColor: const Color(0xFF19D9F5),
-                  activeTrackColor: const Color(0xFF19D9F5).withValues(alpha: 0.3),
-                  onChanged: onToggleRememberCredentials,
-                ),
-              ],
             ),
           ),
           const SizedBox(height: 16),

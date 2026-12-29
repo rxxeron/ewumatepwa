@@ -14,6 +14,7 @@ import '../../../core/data/repos/local_first.dart';
 import '../../../core/widgets/ewumate_app_bar.dart';
 import '../../../core/widgets/glass_kit.dart';
 import 'widgets/paginated_search_bottom_sheet.dart';
+import '../data/material_kinds.dart';
 
 class UploadStudyMaterialScreen extends ConsumerStatefulWidget {
   const UploadStudyMaterialScreen({super.key});
@@ -47,27 +48,6 @@ class _UploadStudyMaterialScreenState extends ConsumerState<UploadStudyMaterialS
     {'code': 'spring2026', 'title': 'Spring 2026'},
     {'code': 'summer2026', 'title': 'Summer 2026'},
     {'code': 'fall2026', 'title': 'Fall 2026'}
-  ];
-
-  final List<String> _fileTypes = [
-    'Term Paper',
-    'Mid Questions',
-    'Final Question',
-    'Final Questions',
-    'Quiz Questions',
-    'Course Outline',
-    'Slide',
-    'Sample Code',
-    'Book',
-    'Lab Manual',
-    'Lab Report',
-    'Project Report',
-    'Lecture Notes',
-    'Assignment Solution',
-    'Syllabus',
-    'Cheat Sheet',
-    'Class Handout',
-    'Other',
   ];
 
   @override
@@ -649,9 +629,9 @@ class _UploadStudyMaterialScreenState extends ConsumerState<UploadStudyMaterialS
                                     dropdownColor: AppColors.surfaceNavyBlue,
                                     initialValue: _fileTypesSelection[key],
                                     style: GoogleFonts.sora(color: Colors.white, fontSize: 13),
-                                    items: _fileTypes.map((t) => DropdownMenuItem(
-                                      value: t, 
-                                      child: Text(t, style: GoogleFonts.sora()),
+                                    items: materialKinds.entries.map((kind) => DropdownMenuItem(
+                                      value: kind.value.first,
+                                      child: Text(kind.key, style: GoogleFonts.sora()),
                                     )).toList(),
                                     onChanged: (val) {
                                       if (val != null) {

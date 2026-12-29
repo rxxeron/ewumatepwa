@@ -18,7 +18,9 @@ import '../../../core/widgets/primitives/ewu_badge.dart';
 import '../../../core/widgets/screenshot_guard.dart';
 import '../../../core/services/advising_sniper_service.dart';
 import '../../../core/services/telemetry_service.dart';
+import '../../../core/services/saved_password_cleanup.dart';
 import '../../auth/auth_providers.dart';
+import '../advising_time.dart';
 import 'widgets/sniper/sniper_automation_tab.dart';
 import 'widgets/sniper/sniper_combinations.dart';
 import 'widgets/sniper/sniper_faculty_tab.dart';
@@ -32,7 +34,7 @@ class AdvisingSniperScreen extends ConsumerStatefulWidget {
 
 class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
     with SingleTickerProviderStateMixin {
-  static const String _prefsKey = 'ewumate_advising_sniper_offline_v3';
+  static const String _prefsKey = advisingPlanKey;
 
   TabController? _tabController;
   TabController get _tabs => _tabController ??= TabController(length: 2, vsync: this);
@@ -54,8 +56,11 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
   bool _showSelectedOnly = false;
   Map<String, List<Map<String, dynamic>>> _coursePreferences = {};
 
-  DateTime _advisingStartTime = DateTime.now().add(const Duration(minutes: 45));
-  String _countdownString = '--:--:--';
+  /// The time the student set, in Bangladesh time; null until they set one.
+  DateTime? _advisingStartTime;
+  bool get _startIsAhead => _advisingStartTime?.isAfter(bdtNow()) ?? false;
+  String? get _startText => _advisingStartTime == null ? null : bdtIso(_advisingStartTime!);
+  String _countdownString = 'No advising time set';
   Timer? _countdownTimer;
 
   String? _activeJobId;
@@ -66,6 +71,22 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
   final Map<String, dynamic> _courseResults = {};
   bool _isSavedOffline = false;
   bool _isSavedToCloud = false;
+
+  void _say(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  /// The password is never kept in the browser, so after a reload it may have
+  /// to be typed again. The chosen courses stay.
+  void _askForPassword() {
+    setState(() {
+      _isConnected = false;
+      _loginError = 'Enter your portal password again. Your chosen courses are still saved.';
+    });
+  }
 
   void _onTabChanged() {
     if (mounted) setState(() {});
@@ -89,22 +110,6 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
     super.dispose();
   }
 
-  String _formatBdtIso(DateTime dt) {
-    final y = dt.year.toString().padLeft(4, '0');
-    final m = dt.month.toString().padLeft(2, '0');
-    final d = dt.day.toString().padLeft(2, '0');
-    final h = dt.hour.toString().padLeft(2, '0');
-    final min = dt.minute.toString().padLeft(2, '0');
-    final s = dt.second.toString().padLeft(2, '0');
-    return '$y-$m-${d}T$h:$min:$s+06:00';
-  }
-
-  DateTime _parseToBdt(String raw) {
-    final parsed = DateTime.parse(raw);
-    final bdt = parsed.toUtc().add(const Duration(hours: 6));
-    return DateTime(bdt.year, bdt.month, bdt.day, bdt.hour, bdt.minute, bdt.second);
-  }
-
   Future<void> _loadInitialData() async {
     await _loadOfflineData();
     await _loadFromCloud();
@@ -119,7 +124,6 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
         if (!mounted) return;
         setState(() {
           _studentIdController.text = (data['student_id'] ?? '').toString();
-          _passwordController.text = (data['password'] ?? '').toString();
           _portalProfile = Map<String, dynamic>.from(data['portal_profile'] ?? {});
           _creditsCompleted = (_portalProfile['CreditsCompleted'] as num?)?.toDouble() ??
               (data['credits_completed'] as num?)?.toDouble() ??
@@ -148,13 +152,9 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
             );
           }
 
-          if (data['scheduled_time'] != null) {
-            try {
-              _advisingStartTime = _parseToBdt(data['scheduled_time'].toString());
-            } catch (_) {}
-          }
+          _advisingStartTime = readAdvisingStart(data['scheduled_time']);
           _activeJobId = data['active_job_id']?.toString();
-          _autoAdvisingOptIn = data['auto_advising_opt_in'] == true;
+          _autoAdvisingOptIn = data['auto_advising_opt_in'] == true && _advisingStartTime != null;
           _isConnected = _catalogCourses.isNotEmpty || _studentIdController.text.isNotEmpty;
           _isSavedOffline = true;
         });
@@ -188,11 +188,7 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
           if (job['credits_completed'] != null) {
             _creditsCompleted = (job['credits_completed'] as num).toDouble();
           }
-          if (job['scheduled_time'] != null) {
-            try {
-              _advisingStartTime = _parseToBdt(job['scheduled_time'].toString());
-            } catch (_) {}
-          }
+          _advisingStartTime = readAdvisingStart(job['scheduled_time']) ?? _advisingStartTime;
           if (job['course_preferences'] is Map &&
               (job['course_preferences'] as Map).isNotEmpty &&
               _coursePreferences.isEmpty) {
@@ -225,6 +221,11 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
           }
           _activeJobId = job['id']?.toString();
           _jobState = (job['state'] ?? _jobState).toString();
+          // A plan still waiting for a time that has passed was never run and never will be.
+          if ((_jobState == 'ARMED' || _jobState == 'DORMANT_STEALTH') &&
+              readAdvisingStart(job['scheduled_time'], now: bdtNow().subtract(const Duration(minutes: 5))) == null) {
+            _jobState = 'SAVED';
+          }
           _autoAdvisingOptIn = _jobState == 'ARMED' || _jobState == 'DORMANT_STEALTH' || _jobState == 'BURST_ACTIVE';
           if (job['enrolled'] is Map) {
             _enrolledResults = Map<String, dynamic>.from(job['enrolled'] as Map);
@@ -246,13 +247,12 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
       final prefs = await SharedPreferences.getInstance();
       final payload = {
         'student_id': _studentIdController.text.trim(),
-        'password': _passwordController.text.trim(),
         'portal_profile': _portalProfile,
         'credits_completed': _creditsCompleted,
         'student_name': _studentName,
         'catalog_courses': _catalogCourses,
         'course_preferences': _coursePreferences,
-        'scheduled_time': _formatBdtIso(_advisingStartTime),
+        'scheduled_time': _startText,
         'auto_advising_opt_in': _autoAdvisingOptIn,
         'active_job_id': _activeJobId,
         'saved_at': DateTime.now().toIso8601String(),
@@ -266,15 +266,11 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
     final sid = _studentIdController.text.trim();
     final pwd = _passwordController.text.trim();
     if (sid.isEmpty || pwd.isEmpty) {
-      if (showFeedback && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Student ID & Password required to save to cloud.')),
-        );
-      }
+      if (showFeedback && mounted) _askForPassword();
       return;
     }
 
-    if (_autoAdvisingOptIn && _coursePreferences.isNotEmpty) {
+    if (_autoAdvisingOptIn && _startIsAhead && _coursePreferences.isNotEmpty) {
       await _launchAdvising(manual: false);
       return;
     }
@@ -287,7 +283,7 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
             password: pwd,
             coursePreferences: _coursePreferences,
             combinations: combos,
-            scheduledTime: _formatBdtIso(_advisingStartTime),
+            scheduledTime: _startText,
             creditsCompleted: _creditsCompleted,
           );
       if (!mounted) return;
@@ -306,7 +302,7 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
         HapticFeedback.mediumImpact();
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Saved ${combos.length} combination(s), credentials & start time to database.')),
+          SnackBar(content: Text('Saved ${combos.length} combination(s).${_startIsAhead ? '' : ' Set your advising time before you turn on automated advising.'}')),
         );
       }
     } catch (e) {
@@ -320,69 +316,14 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
     }
   }
 
-  void _calculateAdvisingWindow(double credits) {
-    final dept = (_portalProfile['Department'] ??
-            _portalProfile['Dept'] ??
-            _portalProfile['Program'] ??
-            ref.read(profileProvider).value?.departmentName ??
-            '')
-        .toString()
-        .toUpperCase();
-    bool hasAny(List<String> keys) => keys.any((k) => dept.contains(k));
-
-    DateTime slot;
-    if (credits >= 42.5) {
-      slot = DateTime(2026, 12, 3, 18, 0);
-    } else if (credits >= 38.5) {
-      slot = DateTime(2026, 12, 3, 19, 0);
-    } else if (credits >= 35.5) {
-      slot = DateTime(2026, 12, 3, 20, 0);
-    } else if (credits >= 33.5) {
-      slot = DateTime(2026, 12, 3, 21, 0);
-    } else if (credits >= 30.5) {
-      slot = DateTime(2026, 12, 3, 22, 0);
-    } else if (credits >= 25.5) {
-      slot = DateTime(2026, 12, 4, 9, 0);
-    } else if (credits >= 20.5) {
-      slot = DateTime(2026, 12, 4, 10, 0);
-    } else if (credits >= 15.5) {
-      slot = DateTime(2026, 12, 4, 11, 0);
-    } else if (credits >= 11.5) {
-      slot = DateTime(2026, 12, 4, 14, 30);
-    } else if (credits >= 0.5) {
-      if (hasAny(['CSE', 'ICE'])) {
-        slot = DateTime(2026, 12, 4, 16, 0);
-      } else if (hasAny(['CE', 'DSA', 'EEE', 'GEB', 'MATH', 'PHARM'])) {
-        slot = DateTime(2026, 12, 4, 17, 0);
-      } else if (hasAny(['BBA', 'ECO'])) {
-        slot = DateTime(2026, 12, 4, 18, 0);
-      } else if (hasAny(['ENG', 'IS', 'LL.B', 'LLB', 'LAW', 'SOC', 'PPHS'])) {
-        slot = DateTime(2026, 12, 4, 19, 0);
-      } else {
-        slot = DateTime(2026, 12, 4, 16, 0);
-      }
-    } else {
-      if (hasAny(['BBA', 'ECO'])) {
-        slot = DateTime(2026, 12, 4, 20, 0);
-      } else if (hasAny(['ENG', 'IS', 'LL.B', 'LLB', 'LAW', 'SOC', 'PPHS'])) {
-        slot = DateTime(2026, 12, 4, 21, 0);
-      } else if (hasAny(['CSE', 'ICE', 'EEE', 'CE'])) {
-        slot = DateTime(2026, 12, 4, 22, 0);
-      } else if (hasAny(['DSA', 'MATH', 'GEB'])) {
-        slot = DateTime(2026, 12, 5, 9, 0);
-      } else {
-        slot = DateTime(2026, 12, 4, 20, 0);
-      }
-    }
-    setState(() => _advisingStartTime = slot);
-  }
-
   void _startCountdown() {
     _countdownTimer?.cancel();
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      final diff = _advisingStartTime.difference(DateTime.now());
       if (!mounted) return;
-      if (diff.isNegative) {
+      final diff = _advisingStartTime?.difference(bdtNow());
+      if (diff == null) {
+        if (_countdownString != 'No advising time set') setState(() => _countdownString = 'No advising time set');
+      } else if (diff.isNegative) {
         setState(() => _countdownString = 'ADVISING WINDOW ACTIVE');
       } else {
         final d = diff.inDays;
@@ -418,7 +359,6 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
       final courses = ((res['courses'] as List?) ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
 
       if (!mounted) return;
-      final wasConnected = _isConnected;
       setState(() {
         _portalProfile = profile;
         _creditsCompleted = credits;
@@ -427,9 +367,6 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
         _isConnected = true;
         _isLoggingIn = false;
       });
-      if (!wasConnected && !_isSavedToCloud) {
-        _calculateAdvisingWindow(credits);
-      }
       await _saveOfflineData();
 
       if (mounted) {
@@ -542,10 +479,24 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
   Future<void> _launchAdvising({required bool manual}) async {
     final sid = _studentIdController.text.trim();
     final pwd = _passwordController.text.trim();
-    if (sid.isEmpty || pwd.isEmpty || _coursePreferences.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Credentials and at least 1 course preference are required.')),
-      );
+    // Nothing starts, so the switch must not stay on.
+    void stop() {
+      if (!manual && _autoAdvisingOptIn && _jobState != 'BURST_ACTIVE') setState(() => _autoAdvisingOptIn = false);
+    }
+
+    if (_coursePreferences.isEmpty) {
+      stop();
+      _say('Choose at least one course first.');
+      return;
+    }
+    if (sid.isEmpty || pwd.isEmpty) {
+      stop();
+      _askForPassword();
+      return;
+    }
+    if (!manual && !_startIsAhead) {
+      stop();
+      _say('Set your advising date and time first.');
       return;
     }
 
@@ -567,7 +518,7 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
               password: pwd,
               coursePreferences: _coursePreferences,
               combinations: combos,
-              scheduledTime: _formatBdtIso(_advisingStartTime),
+              scheduledTime: _startText,
               creditsCompleted: _creditsCompleted,
             )
           : await svc.armTieredSniper(
@@ -575,7 +526,7 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
               password: pwd,
               coursePreferences: _coursePreferences,
               combinations: combos,
-              scheduledTime: _formatBdtIso(_advisingStartTime),
+              scheduledTime: _startText,
               creditsCompleted: _creditsCompleted,
             );
 
@@ -595,11 +546,13 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
       HapticFeedback.heavyImpact();
     } catch (e) {
       if (!mounted) return;
+      final reason = e.toString().replaceFirst('Exception: ', '');
       setState(() {
         _jobState = 'FAILED';
         if (!manual) _autoAdvisingOptIn = false;
-        _consoleLogs.add('[ERROR] ${e.toString().replaceFirst("Exception: ", "")}');
+        _consoleLogs.add('[ERROR] $reason');
       });
+      _say(reason);
     }
   }
 
@@ -621,29 +574,33 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
     }
   }
 
-  Future<void> _pickAdvisingDateTime() async {
+  /// Lets the student set their own advising time. Returns whether one was set.
+  Future<bool> _pickAdvisingDateTime() async {
+    final now = bdtNow();
+    final from = _startIsAhead ? _advisingStartTime! : now.add(const Duration(days: 1));
     final pickedDate = await showDatePicker(
       context: context,
-      initialDate: _advisingStartTime,
-      firstDate: DateTime.now().subtract(const Duration(days: 1)),
-      lastDate: DateTime.now().add(const Duration(days: 90)),
+      initialDate: from,
+      firstDate: DateTime(now.year, now.month, now.day),
+      lastDate: now.add(const Duration(days: 180)),
+      helpText: 'Your advising date',
     );
-    if (pickedDate == null || !mounted) return;
+    if (pickedDate == null || !mounted) return false;
     final pickedTime = await showTimePicker(
       context: context,
-      initialTime: TimeOfDay.fromDateTime(_advisingStartTime),
+      initialTime: _startIsAhead ? TimeOfDay.fromDateTime(_advisingStartTime!) : const TimeOfDay(hour: 9, minute: 0),
+      helpText: 'Your advising time (Bangladesh)',
     );
-    if (pickedTime == null || !mounted) return;
-    setState(() {
-      _advisingStartTime = DateTime(
-        pickedDate.year,
-        pickedDate.month,
-        pickedDate.day,
-        pickedTime.hour,
-        pickedTime.minute,
-      );
-    });
+    if (pickedTime == null || !mounted) return false;
+    final picked =
+        DateTime(pickedDate.year, pickedDate.month, pickedDate.day, pickedTime.hour, pickedTime.minute);
+    if (!picked.isAfter(bdtNow())) {
+      _say('That time has passed. Choose one that is still ahead.');
+      return false;
+    }
+    setState(() => _advisingStartTime = picked);
     await _saveOfflineData();
+    return true;
   }
 
   @override
@@ -789,6 +746,9 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
                         courseResults: _courseResults,
                         consoleLogs: _consoleLogs,
                         onToggleAutoOptIn: (val) async {
+                          // The time is the student's own: without one there is nothing to wait for.
+                          if (val && !_startIsAhead && !await _pickAdvisingDateTime()) return;
+                          if (!mounted) return;
                           setState(() => _autoAdvisingOptIn = val);
                           if (val) {
                             await _launchAdvising(manual: false);
@@ -801,8 +761,8 @@ class _AdvisingSniperScreenState extends ConsumerState<AdvisingSniperScreen>
                           }
                         },
                         onPickDateTime: () async {
-                          await _pickAdvisingDateTime();
-                          if (_autoAdvisingOptIn) {
+                          final set = await _pickAdvisingDateTime();
+                          if (set && _autoAdvisingOptIn) {
                             await _launchAdvising(manual: false);
                           }
                         },

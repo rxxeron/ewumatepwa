@@ -54,10 +54,13 @@ final requiresGradeEntryProvider = FutureProvider<bool>((ref) async {
   final semesters = await ref.watch(localRowsProvider(('active_semester', null)).future);
   final enrollments = await ref.watch(localRowsProvider(('enrollments', null)).future);
 
+  final completed = await ref.watch(localRowsProvider(('completed_courses', null)).future);
+
   return computeRequiresGradeEntry(
     track: CourseUtils.normalizeTrack(profile.track ?? profile.semesterType),
     activeSemesters: semesters,
     enrollments: enrollments,
+    completedCourses: completed,
     now: DateTime.now(),
   );
 });
@@ -69,22 +72,51 @@ bool computeRequiresGradeEntry({
   required String track,
   required List<Map<String, dynamic>> activeSemesters,
   required List<Map<String, dynamic>> enrollments,
+  List<Map<String, dynamic>> completedCourses = const [],
+  required DateTime now,
+}) =>
+    enrollmentsNeedingGrades(
+      track: track,
+      active: activeSemesters.where((r) => r['track'] == track).firstOrNull,
+      enrollments: enrollments,
+      completedCourses: completedCourses,
+      now: now,
+    ).isNotEmpty;
+
+/// The courses the student must give a grade for:
+/// - every past course still marked `enrolled`;
+/// - courses of the semester that just ended which the semester switch marked
+///   `completed` without a grade (older ones are left alone);
+/// - this semester's courses, once [gradeEntryOpen].
+/// A course already in [completedCourses] for that semester is never asked again.
+List<Map<String, dynamic>> enrollmentsNeedingGrades({
+  required String track,
+  required Map<String, dynamic>? active,
+  required List<Map<String, dynamic>> enrollments,
+  required List<Map<String, dynamic>> completedCourses,
   required DateTime now,
 }) {
-  final active = activeSemesters.where((r) => r['track'] == track).firstOrNull;
-  if (active == null) return false;
+  if (active == null) return const [];
   final activeCode = normSemester(active['current_semester_code'] as String?);
   final nextCode = active['next_semester_code'] as String?;
 
-  final unsubmitted = enrollments.where((e) => e['status'] == 'enrolled' && e['grade'] == null).toList();
-  if (unsubmitted.any((e) => isPastSemester(e['semester_code'] as String?, activeCode, nextSemester: nextCode))) {
-    return true;
-  }
+  String key(Map<String, dynamic> r) =>
+      '${normSemester(r['semester_code'] as String?)}|${normCourse('${r['course_code'] ?? ''}')}';
+  final graded = {for (final c in completedCourses) key(c)};
+  final justEnded = previousSemester(activeCode, biSemester: CourseUtils.isBiTrack(track));
+  final open = gradeEntryOpen(active, now);
 
-  if (gradeEntryOpen(active, now)) {
-    return unsubmitted.any((e) => normSemester(e['semester_code'] as String?) == activeCode);
-  }
-  return false;
+  return [
+    for (final e in enrollments)
+      if (e['grade'] == null && (e['course_code'] == null || !graded.contains(key(e))))
+        if (switch (e['status']) {
+          'enrolled' => isPastSemester(e['semester_code'] as String?, activeCode, nextSemester: nextCode) ||
+              (open && normSemester(e['semester_code'] as String?) == activeCode),
+          'completed' => justEnded != null && normSemester(e['semester_code'] as String?) == justEnded,
+          _ => false,
+        })
+          e,
+  ];
 }
 
 /// Students are asked for the current semester's grades once faculty grade
