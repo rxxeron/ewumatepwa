@@ -6,7 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:go_router/go_router.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/data/data_providers.dart';
 import '../../../core/data/repos/local_first.dart';
@@ -58,7 +57,6 @@ class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen>
   String? _errorMessage;
 
   // Local Credential & Semester state
-  bool _rememberCredentials = false;
   List<Map<String, dynamic>> _availableSemesters = [];
   Map<String, dynamic>? _selectedSemester;
   bool _wasOnboarding = false;
@@ -104,7 +102,6 @@ class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen>
       _wasOnboarding = true;
     }
 
-    _loadSavedCredentials();
     _loadAvailableSemesters();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -116,30 +113,6 @@ class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen>
         );
       }
     });
-  }
-
-  Future<void> _loadSavedCredentials() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final remember = prefs.getBool('portal_remember_credentials') ?? false;
-      if (remember) {
-        final savedId = prefs.getString('portal_local_saved_id') ?? '';
-        final savedPass = prefs.getString('portal_local_saved_password') ?? '';
-        if (mounted) {
-          setState(() {
-            _rememberCredentials = true;
-            if (savedId.isNotEmpty && _studentIdCtrl.text.isEmpty) {
-              _studentIdCtrl.text = savedId;
-            }
-            if (savedPass.isNotEmpty) {
-              _passwordCtrl.text = savedPass;
-            }
-          });
-        }
-      }
-    } catch (e) {
-      debugPrint('[PortalSyncScreen] Error loading saved credentials: $e');
-    }
   }
 
   Future<void> _loadAvailableSemesters() async {
@@ -185,22 +158,6 @@ class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen>
     if (studentId.isEmpty || password.isEmpty) {
       setState(() => _errorMessage = "Please enter both Student ID and Portal Password.");
       return;
-    }
-
-    // Save/clear credentials locally on device according to _rememberCredentials (zero DB transmission)
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      if (_rememberCredentials && !kIsWeb) {
-        await prefs.setBool('portal_remember_credentials', true);
-        await prefs.setString('portal_local_saved_id', studentId);
-        await prefs.setString('portal_local_saved_password', password);
-      } else {
-        await prefs.setBool('portal_remember_credentials', false);
-        await prefs.remove('portal_local_saved_id');
-        await prefs.remove('portal_local_saved_password');
-      }
-    } catch (e) {
-      debugPrint('[PortalSyncScreen] Error saving local credentials: $e');
     }
 
     if (!mounted) return;
@@ -640,8 +597,6 @@ class _PortalSyncScreenState extends ConsumerState<PortalSyncScreen>
           availableSemesters: _availableSemesters,
           selectedSemester: _selectedSemester,
           onSelectSemester: (sem) => setState(() => _selectedSemester = sem),
-          rememberCredentials: _rememberCredentials,
-          onToggleRememberCredentials: (val) => setState(() => _rememberCredentials = val),
         );
 
       case PortalSyncStep.connecting:

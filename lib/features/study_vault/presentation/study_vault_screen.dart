@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'widgets/paginated_search_bottom_sheet.dart';
 import '../../../core/widgets/onboarding_overlay.dart';
 import '../../../core/constants/onboarding_steps.dart';
+import '../data/material_kinds.dart';
 
 class StudyVaultScreen extends ConsumerStatefulWidget {
   const StudyVaultScreen({super.key});
@@ -249,22 +250,7 @@ class _StudyVaultScreenState extends ConsumerState<StudyVaultScreen> {
       );
     } else if (filterKey == 'fileType') {
       final types = [
-        {'value': 'Term Paper', 'label': 'Term Paper'},
-        {'value': 'Mid Questions', 'label': 'Mid Questions'},
-        {'value': 'Final Question', 'label': 'Final Question'},
-        {'value': 'Quiz Questions', 'label': 'Quiz Questions'},
-        {'value': 'Course Outline', 'label': 'Course Outline'},
-        {'value': 'Slide', 'label': 'Slide'},
-        {'value': 'Sample Code', 'label': 'Sample Code'},
-        {'value': 'Book', 'label': 'Book'},
-        {'value': 'Lab Manual', 'label': 'Lab Manual'},
-        {'value': 'Lab Report', 'label': 'Lab Report'},
-        {'value': 'Project Report', 'label': 'Project Report'},
-        {'value': 'Lecture Notes', 'label': 'Lecture Notes'},
-        {'value': 'Assignment Solution', 'label': 'Assignment Solution'},
-        {'value': 'Syllabus', 'label': 'Syllabus'},
-        {'value': 'Cheat Sheet', 'label': 'Cheat Sheet'},
-        {'value': 'Other', 'label': 'Other'},
+        for (final kind in materialKinds.keys) {'value': kind, 'label': kind},
       ];
 
       showModalBottomSheet(
@@ -599,7 +585,7 @@ class _StudyVaultScreenState extends ConsumerState<StudyVaultScreen> {
                                               _buildBadge(item.courseCode!, const Color(0xFF19D9F5)),
                                             if (item.facultyInitial != null && item.facultyInitial!.isNotEmpty)
                                               _buildBadge(item.facultyInitial!, const Color(0xFFC084FC)),
-                                            _buildBadge(item.fileType ?? 'Other', const Color(0xFFFBBF24)),
+                                            _buildBadge(materialKindName(item.fileType), const Color(0xFFFBBF24)),
                                           ],
                                         ),
                                         const SizedBox(height: 6),

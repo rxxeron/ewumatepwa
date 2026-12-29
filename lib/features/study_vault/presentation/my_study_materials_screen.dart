@@ -10,6 +10,7 @@ import '../data/repositories/study_vault_repository.dart';
 import 'providers/study_vault_providers.dart';
 import 'widgets/delete_material_sheet.dart';
 import 'widgets/my_study_material_card.dart';
+import '../data/material_kinds.dart';
 
 class MyStudyMaterialsScreen extends ConsumerStatefulWidget {
   const MyStudyMaterialsScreen({super.key});
@@ -23,17 +24,6 @@ class _MyStudyMaterialsScreenState extends ConsumerState<MyStudyMaterialsScreen>
   String _searchQuery = '';
   String _selectedDepartment = 'All';
   bool _isSubmitting = false;
-
-  final List<String> _departments = [
-    'All',
-    'CSE',
-    'BUS',
-    'ENG',
-    'EEE',
-    'MATH',
-    'LAW',
-    'PHR',
-  ];
 
   @override
   void dispose() {
@@ -111,10 +101,7 @@ class _MyStudyMaterialsScreenState extends ConsumerState<MyStudyMaterialsScreen>
     return materials.where((item) {
       // Department filter
       if (_selectedDepartment != 'All') {
-        final courseCode = (item.courseCode ?? '').toUpperCase();
-        if (!courseCode.contains(_selectedDepartment)) {
-          return false;
-        }
+        if (courseSubject(item.courseCode) != _selectedDepartment) return false;
       }
 
       // Search query filter
@@ -137,6 +124,7 @@ class _MyStudyMaterialsScreenState extends ConsumerState<MyStudyMaterialsScreen>
   @override
   Widget build(BuildContext context) {
     final myMaterialsAsync = ref.watch(myStudyMaterialsProvider);
+    final departments = courseSubjects((myMaterialsAsync.value ?? const []).map((m) => m.courseCode));
 
     return FullGradientScaffold(
       appBar: const EWUmateAppBar(
@@ -207,10 +195,10 @@ class _MyStudyMaterialsScreenState extends ConsumerState<MyStudyMaterialsScreen>
                 child: ListView.separated(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
                   scrollDirection: Axis.horizontal,
-                  itemCount: _departments.length,
+                  itemCount: departments.length,
                   separatorBuilder: (_, __) => const SizedBox(width: 8),
                   itemBuilder: (context, index) {
-                    final dept = _departments[index];
+                    final dept = departments[index];
                     final isSelected = dept == _selectedDepartment;
                     return GestureDetector(
                       onTap: () {

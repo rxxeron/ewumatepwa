@@ -7,6 +7,7 @@ import 'core/config/supabase_config.dart';
 import 'core/router/app_router.dart';
 import 'core/services/cache_service.dart';
 import 'core/services/fcm_service.dart';
+import 'core/services/saved_password_cleanup.dart';
 import 'core/services/telemetry_service.dart';
 import 'firebase_options.dart';
 import 'core/providers/session_guardian.dart';
@@ -92,6 +93,7 @@ void main() async {
   final db = AppDatabase();
   AppDatabase.main = db;
   await _bootloader(cacheService);
+  await removeSavedPortalPasswords();
 
   String? userId;
   try {

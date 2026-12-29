@@ -25,17 +25,6 @@ class _FacultyDirectoryScreenState extends ConsumerState<FacultyDirectoryScreen>
   final FocusNode _searchFocusNode = FocusNode();
   bool _isSearchFocused = false;
 
-  final List<String> _departments = const [
-    'All',
-    'CSE',
-    'BUS',
-    'ENG',
-    'EEE',
-    'MATH',
-    'LAW',
-    'PHR',
-  ];
-
   Timer? _searchDebounce;
 
   @override
@@ -70,6 +59,7 @@ class _FacultyDirectoryScreenState extends ConsumerState<FacultyDirectoryScreen>
     final colors = context.ewuColors;
     final facultyAsync = ref.watch(facultyDirectoryProvider);
     final selectedDept = ref.watch(facultyDepartmentFilterProvider);
+    final departments = ref.watch(facultyDepartmentsProvider).value ?? const ['All'];
     final hasSearchText = _searchController.text.isNotEmpty;
 
     return FullGradientScaffold(
@@ -175,10 +165,10 @@ class _FacultyDirectoryScreenState extends ConsumerState<FacultyDirectoryScreen>
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              itemCount: _departments.length,
+              itemCount: departments.length,
               separatorBuilder: (_, __) => const SizedBox(width: 8),
               itemBuilder: (context, index) {
-                final dept = _departments[index];
+                final dept = departments[index];
                 final isSelected = selectedDept == dept;
 
                 return InkWell(

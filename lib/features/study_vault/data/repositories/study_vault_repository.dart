@@ -10,6 +10,7 @@ import '../../../../core/data/db/app_database.dart';
 import '../../../../core/data/repos/local_first.dart';
 import '../../../../core/services/telemetry_service.dart';
 import '../models/study_material.dart';
+import '../material_kinds.dart';
 
 final studyVaultRepositoryProvider = Provider<StudyVaultRepository>((ref) {
   return StudyVaultRepository(Supabase.instance.client, ref.watch(appDatabaseProvider));
@@ -45,7 +46,7 @@ class StudyVaultRepository {
       query = query.ilike('semester', semester);
     }
     if (fileType != null && fileType.isNotEmpty) {
-      query = query.ilike('file_type', fileType);
+      query = query.inFilter('file_type', materialKinds[fileType] ?? [fileType]);
     }
     if (searchQuery != null && searchQuery.trim().isNotEmpty) {
       final q = searchQuery.trim();

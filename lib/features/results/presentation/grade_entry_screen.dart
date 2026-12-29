@@ -16,7 +16,6 @@ import '../../../core/utils/error_utils.dart';
 import '../../../core/data/data_providers.dart';
 import '../../../core/data/repos/local_first.dart';
 import '../../../core/data/repos/local_writer.dart';
-import '../../../core/data/sync/scope_catalog.dart';
 import '../../auth/auth_providers.dart';
 import '../../../core/providers/supabase_provider.dart';
 
@@ -49,35 +48,35 @@ final pendingGradesProvider = FutureProvider<List<Map<String, dynamic>>>((
           .maybeSingle(),
     );
 
-    final activeCode = activeSemRes?['current_semester_code'] as String?;
-    final nextCode = activeSemRes?['next_semester_code'] as String?;
-    final isPhase2Active = gradeEntryOpen(activeSemRes, DateTime.now());
-
-    // 2. Query ALL enrollments with 'enrolled' status that have no grade
-    final res = await local.rows(
+    // 2. The student's courses, and the grades already saved
+    final enrollments = await local.rows(
       'enrollments',
-      where: (r) => r['user_id'] == user.id && r['status'] == 'enrolled' && r['grade'] == null,
+      where: (r) => r['user_id'] == user.id,
       server: () async => List<Map<String, dynamic>>.from(await client
           .from('enrollments')
           .select('id, course_code, section, semester_code, status, grade')
-          .eq('user_id', user.id)
-          .eq('status', 'enrolled')
-          .isFilter('grade', null)),
+          .eq('user_id', user.id)),
+    );
+    final completed = await local.rows(
+      'completed_courses',
+      where: (r) => r['user_id'] == user.id,
+      server: () async => List<Map<String, dynamic>>.from(await client
+          .from('completed_courses')
+          .select('course_code, semester_code')
+          .eq('user_id', user.id)),
     );
 
-    final allData = List<Map<String, dynamic>>.from(res);
-
-    // 3. Filter: Only show those that are actually blocking
-    // - Past courses (Phase 1)
-    // - Current courses if submission window is open (Phase 2)
-    // - Never future / pre-advised semesters (e.g. next_semester_code)
-    final filteredData = allData.where((enrollment) {
-      final semCode = enrollment['semester_code'] as String?;
-      if (activeCode == null) return true; // Fallback if no active sem config
-      if (isPastSemester(semCode, activeCode, nextSemester: nextCode)) return true; // Past hanging course
-      if (normSemester(semCode) == normSemester(activeCode)) return isPhase2Active; // Current course only if deadline passed
-      return false;
-    }).toList();
+    // 3. The same rule that sends the student here, so the page is never empty.
+    // Without the semester's settings only courses still marked enrolled are certain.
+    final filteredData = activeSemRes == null
+        ? enrollments.where((r) => r['status'] == 'enrolled' && r['grade'] == null).toList()
+        : enrollmentsNeedingGrades(
+            track: track,
+            active: activeSemRes,
+            enrollments: enrollments,
+            completedCourses: completed,
+            now: DateTime.now(),
+          );
 
     cache.setMapData('dashboard_box', cacheKey, {'data': filteredData});
     return filteredData;

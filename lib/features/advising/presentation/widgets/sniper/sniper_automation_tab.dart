@@ -28,7 +28,8 @@ class SniperAutomationTab extends StatelessWidget {
   final String jobState;
   final bool autoAdvisingOptIn;
   final String countdownString;
-  final DateTime advisingStartTime;
+  /// Null until the student has set one.
+  final DateTime? advisingStartTime;
   final int combosCount;
   final bool isSavingToCloud;
   final Map<String, dynamic> enrolledResults;
@@ -112,12 +113,12 @@ class SniperAutomationTab extends StatelessWidget {
                 value: autoAdvisingOptIn,
                 onChanged: onToggleAutoOptIn,
               ),
-              if (autoAdvisingOptIn) ...[
+              ...[
                 const SizedBox(height: 6),
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Column(
+                    Expanded(
+                      child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
@@ -125,14 +126,17 @@ class SniperAutomationTab extends StatelessWidget {
                           style: GoogleFonts.sora(color: colors.accent, fontWeight: FontWeight.bold, fontSize: 16),
                         ),
                         Text(
-                          'Start: ${DateFormat('hh:mm a, MMM dd, yyyy').format(advisingStartTime)}',
+                          advisingStartTime == null
+                              ? 'Your time is in the advising notice of the university.'
+                              : '${DateFormat('EEE d MMM yyyy, h:mm a').format(advisingStartTime!)}, Bangladesh time',
                           style: EwuText.caption(colors.textMuted),
                         ),
                       ],
+                      ),
                     ),
                     TextButton.icon(
                       icon: const Icon(Icons.edit_calendar_rounded, size: 16),
-                      label: Text('Set Time', style: EwuText.label(colors.accent)),
+                      label: Text(advisingStartTime == null ? 'Set time' : 'Change', style: EwuText.label(colors.accent)),
                       onPressed: onPickDateTime,
                     ),
                   ],
