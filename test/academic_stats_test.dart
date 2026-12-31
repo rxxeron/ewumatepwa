@@ -131,4 +131,26 @@ void main() {
     expect(a.completedCredit, 6); // CSE101 (Fall2022) + CSE102 retake (Summer2023)
     expect(a.requiredCredit, 130);
   });
+
+  group('a course saved under its two codes', () {
+    Map<String, dynamic> row(String code, String sem, String grade, double point) =>
+        {'user_id': 'u', 'course_code': code, 'semester_code': sem, 'grade': grade, 'grade_point': point, 'credits': 3.0};
+
+    test('counts once in CGPA and credits', () {
+      final t = computeAcademicStats('u', [
+        row('ENG100', 'fall2026', 'A', 3.75), row('ENG7100', 'fall2026', 'A', 3.75), row('MAT101', 'fall2026', 'B', 3.0),
+      ]).totals;
+      expect((t.cgpa, t.creditsEarned), (3.38, 6.0));
+    });
+
+    test('a retake under the other code replaces the F', () {
+      final t = computeAcademicStats('u', [row('ENG7101', 'spring2026', 'F', 0), row('ENG101', 'fall2026', 'A', 3.75)]).totals;
+      expect((t.cgpa, t.creditsEarned), (3.75, 3.0));
+    });
+
+    test('CE101 and CE7101 stay two courses', () {
+      final t = computeAcademicStats('u', [row('CE101', 'fall2025', 'A', 3.75), row('CE7101', 'fall2026', 'A', 3.75)]).totals;
+      expect(t.creditsEarned, 6.0);
+    });
+  });
 }

@@ -101,7 +101,7 @@ List<Map<String, dynamic>> enrollmentsNeedingGrades({
   final nextCode = active['next_semester_code'] as String?;
 
   String key(Map<String, dynamic> r) =>
-      '${normSemester(r['semester_code'] as String?)}|${normCourse('${r['course_code'] ?? ''}')}';
+      '${normSemester(r['semester_code'] as String?)}|${catalogCourse('${r['course_code'] ?? ''}')}';
   final graded = {for (final c in completedCourses) key(c)};
   final justEnded = previousSemester(activeCode, biSemester: CourseUtils.isBiTrack(track));
   final open = gradeEntryOpen(active, now);

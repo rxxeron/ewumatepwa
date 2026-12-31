@@ -59,6 +59,17 @@ void main() {
       expect(ask([enr('MAT101', 'fall2026', 'completed')], done: done), ['MAT101']);
     });
 
+    test('a grade saved under the other code of the course counts too', () {
+      final open = enrollmentsNeedingGrades(
+        track: 'tri_semester',
+        active: {'track': 'tri_semester', 'current_semester_code': 'spring2027'},
+        enrollments: [{'course_code': 'ENG100', 'semester_code': 'fall2026', 'status': 'enrolled'}],
+        completedCourses: [{'course_code': 'ENG7100', 'semester_code': 'fall2026', 'grade': 'A'}],
+        now: DateTime(2026, 12, 31),
+      );
+      expect(open, isEmpty);
+    });
+
     test('the semester before follows the track', () {
       expect(ask([enr('X', 'spring2026', 'completed')], track: 'bi_semester', current: 'fall2026'), ['X']);
       expect(ask([enr('X', 'spring2026', 'completed')], current: 'fall2026'), isEmpty);
