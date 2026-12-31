@@ -61,6 +61,22 @@ void main() {
       expect(ops.where((o) => o['kind'] == 'delete').map((o) => (o['match'] as Map)['id']), ['c2']);
       expect(ops.where((o) => o['kind'] == 'upsert'), hasLength(2));
     });
+
+    test('the portal\'s ENG7100 updates the student\'s ENG100, and a double is cleaned up', () async {
+      await put('completed_courses', {'id': 'c1', 'user_id': uid, 'course_code': 'ENG100', 'semester_code': 'fall2026', 'grade': 'A+'});
+      await put('completed_courses', {'id': 'c2', 'user_id': uid, 'course_code': 'MAT110', 'semester_code': 'fall2026', 'grade': 'B'});
+      await put('completed_courses', {'id': 'c3', 'user_id': uid, 'course_code': 'MAT7110', 'semester_code': 'fall2026', 'grade': 'B'});
+
+      await repo.replaceCompletedCourses([
+        {'course_code': 'ENG7100', 'semester_code': 'fall2026', 'grade': 'A-', 'grade_point': 3.5, 'credits': 3.0},
+        {'course_code': 'MAT7110', 'semester_code': 'fall2026', 'grade': 'B', 'grade_point': 3.0, 'credits': 3.0},
+      ], keepWhen: (_) => true);
+
+      final rows = await repo.myCompletedCourses();
+      expect(rows, hasLength(2));
+      final eng = rows.firstWhere((r) => r['id'] == 'c1');
+      expect((eng['course_code'], eng['grade']), ('ENG100', 'A-'));
+    });
   });
 
   group('setSemesterEnrollments', () {

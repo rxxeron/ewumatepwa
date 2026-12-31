@@ -9,7 +9,7 @@
 /// - term GPA uses every GPA grade of the term (an F pulls it down);
 /// - CGPA uses the best attempt per course (EWU retake policy): a later
 ///   attempt replaces an earlier one when its grade point is higher, or when
-///   it passes and the earlier one did not.
+///   it passes and the earlier one did not. ENG100 and ENG7100 are one course.
 library;
 
 import '../models/semester_analytics.dart';
@@ -111,7 +111,7 @@ AcademicStats computeAcademicStats(
         scale[GradeHelper.getPolicyForSemester(key)]?[grade] ??
         GradeHelper.getGradePoint(grade, semesterCode: key);
     final entry = bySem.putIfAbsent(key, () => (raw, [], []));
-    entry.$2.add(_Attempt(normCourse('${r['course_code'] ?? ''}'), grade, credits, point));
+    entry.$2.add(_Attempt(catalogCourse('${r['course_code'] ?? ''}'), grade, credits, point));
     entry.$3.add(r);
   }
 
@@ -198,8 +198,8 @@ SemesterAnalytics computeSemesterAnalytics({
     if (e['user_id'] != null && e['user_id'] != userId) continue;
     if (normSemester('${e['semester_code'] ?? ''}') != sem) continue;
     final code = normCourse('${e['course_code'] ?? ''}');
-    if (code.isEmpty || !taken.add(code)) continue;
-    takenCredits += creditsOf(code) ?? 0;
+    if (code.isEmpty || !taken.add(catalogCourse(code))) continue;
+    takenCredits += creditsOf(code) ?? creditsOf(catalogCourse(code)) ?? 0;
   }
 
   final required = requiredCredits ?? 130;

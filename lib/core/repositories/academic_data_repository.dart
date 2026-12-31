@@ -211,7 +211,8 @@ class AcademicDataRepository {
   /// Makes the user's completed courses equal [rows] (each with course_code,
   /// semester_code, grade, grade_point, credits). Rows of [keepSemester], and of
   /// every semester [keepWhen] accepts, are never removed.
-  /// Existing rows keep their ids, so attached data is never re-created.
+  /// Existing rows keep their ids, so attached data is never re-created, and
+  /// their course code: ENG7100 from the portal updates the student's ENG100.
   Future<void> replaceCompletedCourses(
     List<Map<String, dynamic>> rows, {
     String? keepSemester,
@@ -220,7 +221,7 @@ class AcademicDataRepository {
     final uid = _requireUser();
     final keep = keepSemester == null ? null : normSemester(keepSemester);
     String key(Map<String, dynamic> r) =>
-        '${normSemester('${r['semester_code']}')}|${normCourse('${r['course_code']}')}';
+        '${normSemester('${r['semester_code']}')}|${catalogCourse('${r['course_code']}')}';
 
     final existing = <String, Map<String, dynamic>>{};
     for (final r in await myCompletedCourses()) {
@@ -246,6 +247,9 @@ class AcademicDataRepository {
         {
           ...r,
           'id': existing[entry.key]?['id'] ?? const Uuid().v4(),
+          // The row keeps the code the student knows it by, not the sheet's second code.
+          if (existing[entry.key] case final e? when normCourse('${e['course_code']}') != normCourse('${r['course_code']}'))
+            'course_code': e['course_code'],
           'user_id': uid,
           'semester_code': normSemester('${r['semester_code']}'),
         },

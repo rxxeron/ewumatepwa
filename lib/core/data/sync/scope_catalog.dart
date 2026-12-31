@@ -5,7 +5,7 @@ library;
 
 import '../../utils/normalize.dart';
 
-export '../../utils/normalize.dart' show normSemester, normCourse, semesterOrder, semesterLabel, previousSemester;
+export '../../utils/normalize.dart' show normSemester, normCourse, catalogCourse, semesterOrder, semesterLabel, previousSemester;
 
 enum PullStyle {
   /// Rows written since the cursor, plus tombstones.
