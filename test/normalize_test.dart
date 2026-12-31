@@ -39,7 +39,7 @@ void main() {
     expect(CourseUtils.semesterTable('courses', 'Fall 2026'), 'courses_fall2026');
   });
 
-  test('catalogCourse matches sync.catalog_course: both codes of a course are one', () {
+  test('catalogCourse matches public.catalog_course: both codes of a course are one', () {
     for (final (a, b) in const [
       ('ENG7100', 'ENG100'), ('eng 100', 'ENG100'), ('ACT9521', 'ACT521'), ('GEN7226', 'GEN226'), ('CSE103', 'CSE103'),
       ('CE7100', 'CE7100'), ('PHRM7203', 'PHRM7203'), ('PHRM7101-L', 'PHRM7101L'), ('LAW0421-101', 'LAW0421-101'),

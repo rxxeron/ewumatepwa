@@ -29,7 +29,7 @@ final _ownSeven = RegExp(r'^(CE|PHRM)7');
 /// The catalogue's code of a course. The university gives many courses a second
 /// code (ENG100 is ENG7100 on the grade sheet, ACT521 is ACT9521): both give
 /// ENG100 here, so results count once. CE and PHRM 7xxx courses are courses of
-/// their own. Same rule as the server's `sync.catalog_course()`.
+/// their own. Same rule as the server's `public.catalog_course()`.
 String catalogCourse(String? code) {
   final raw = (code ?? '').trim().toUpperCase();
   if (raw.startsWith('LAW')) return raw;
